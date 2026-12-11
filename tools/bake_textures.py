@@ -318,7 +318,9 @@ def shade(colour, level, tints):
 
 
 def main():
-    art = Path(sys.argv[1] if len(sys.argv) > 1 else r"C:\dkt\pocket-dungeon-art\raw")
+    if len(sys.argv) < 2:
+        sys.exit("Usage: python tools/bake_textures.py <art folder>")
+    art = Path(sys.argv[1])
     out = Path(__file__).resolve().parent.parent / "src" / "render" / "Textures.gen.h"
     lines = [
         "#pragma once",

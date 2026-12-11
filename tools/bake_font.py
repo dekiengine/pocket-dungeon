@@ -15,7 +15,9 @@ TOP = 4      # the rows above the cap line at size 16
 
 
 def main():
-    ttf = Path(sys.argv[1] if len(sys.argv) > 1 else r"C:\dkt\pocket-dungeon-art\raw\monogram.ttf")
+    if len(sys.argv) < 2:
+        sys.exit("Usage: python tools/bake_font.py <monogram.ttf>")
+    ttf = Path(sys.argv[1])
     out = Path(__file__).resolve().parent.parent / "src" / "render" / "Font.gen.h"
     font = ImageFont.truetype(str(ttf), 16)
     rows = []

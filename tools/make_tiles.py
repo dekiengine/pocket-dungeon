@@ -206,7 +206,9 @@ def glow(art, name, core, edge):
 
 
 def main():
-    art = Path(sys.argv[1] if len(sys.argv) > 1 else r"C:\dkt\pocket-dungeon-art\raw")
+    if len(sys.argv) < 2:
+        sys.exit("Usage: python tools/make_tiles.py <art folder>")
+    art = Path(sys.argv[1])
     cracked_wall(art)
     for zone in ("bone", "wet", "forge"):
         if (art / f"wall64_{zone}.png").exists():

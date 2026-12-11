@@ -15,8 +15,10 @@ FACES = [("Small", 12), ("Large", 18)]
 
 
 def main():
-    ttf = Path(sys.argv[1] if len(sys.argv) > 1 else r"C:\dkt\pocket-dungeon-art\raw\JetBrainsMono-Regular.ttf")
-    out = Path(__file__).resolve().parent.parent / "src" / "render" / "SmoothFont.gen.h"
+    project = Path(__file__).resolve().parent.parent
+    # The project keeps its own copy of the font.
+    ttf = Path(sys.argv[1]) if len(sys.argv) > 1 else project / "assets" / "fonts" / "JetBrainsMono-Regular.ttf"
+    out = project / "src" / "render" / "SmoothFont.gen.h"
     lines = [
         "#pragma once",
         "",

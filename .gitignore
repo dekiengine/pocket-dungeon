@@ -17,3 +17,11 @@ storage/
 
 # Python byte code
 __pycache__/
+
+# Builds made outside the editor, and what a crash or a run leaves behind
+build/
+bin/
+*.uf2
+*.elf
+*.log
+*.dmp
