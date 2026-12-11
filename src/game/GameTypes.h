@@ -215,6 +215,8 @@ enum class Menu : uint8_t
     Contracts,
     // what was read: notes, books, the diary's pages, to read again
     Notes,
+    // who made the game, from the menu
+    Credits,
 };
 
 /// How what a deed did comes up (Menu::Result).

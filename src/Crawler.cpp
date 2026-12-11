@@ -330,7 +330,7 @@ Action Crawler::MenuAction(uint32_t key, bool takes) const
     }
     // A card to read closes with any key.
     const Menu menu = m_Game.GetMenu();
-    if (menu == Menu::Page || menu == Menu::Book || menu == Menu::Controls)
+    if (menu == Menu::Page || menu == Menu::Book || menu == Menu::Controls || menu == Menu::Credits)
     {
         return Action::MenuClose;
     }

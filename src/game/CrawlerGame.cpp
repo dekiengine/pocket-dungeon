@@ -574,7 +574,8 @@ void CrawlerGame::ActOnce(Action action)
 
 bool CrawlerGame::ActOnCard(Action action)
 {
-    if (m_Menu == Menu::Page || m_Menu == Menu::Echo || m_Menu == Menu::Book || m_Menu == Menu::Controls)
+    if (m_Menu == Menu::Page || m_Menu == Menu::Echo || m_Menu == Menu::Book || m_Menu == Menu::Controls ||
+        m_Menu == Menu::Credits)
     {
         if (action != Action::None)
         {

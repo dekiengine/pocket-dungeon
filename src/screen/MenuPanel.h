@@ -83,6 +83,7 @@ private:
     void AddText(int x, int y, uint16_t colour, std::string_view text, bool bold = false);
     void AddIcon(const Texture* texture, int x, int y);
     void BuildControls(int left);
+    void BuildCredits(int left);
     void BuildThing(const CrawlerGame& game, int left);
     void BuildDescend(const CrawlerGame& game, int left);
     void BuildList(const CrawlerGame& game, const CrawlerTextures& textures, Menu menu, int left, int right);

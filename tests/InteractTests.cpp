@@ -725,7 +725,7 @@ TEST(Interact, TheMenuHoldsTheBagTheMagicAndTheWayHome)
     game.NewRun(3);
     game.Act(Action::OpenMenu);
     ASSERT_EQ(game.GetMenu(), Menu::Main);
-    ASSERT_EQ(game.GetMenuCount(), 7);
+    ASSERT_EQ(game.GetMenuCount(), 8);
     // The fifth line steps how loud the sounds are, and stays in the menu.
     const int loud = game.GetSoundVolume();
     for (int i = 0; i < 4; ++i)
@@ -760,6 +760,26 @@ TEST(Interact, TheMenuHoldsTheBagTheMagicAndTheWayHome)
         return;
     }
     FAIL() << "no quiet start";
+}
+
+TEST(Interact, TheMenusLastLineShowsTheCreditsUntilAKey)
+{
+    CrawlerGame game;
+    game.NewRun(3);
+    game.Act(Action::OpenMenu);
+    ASSERT_EQ(game.GetMenu(), Menu::Main);
+    for (int i = 0; i < 7; ++i)
+    {
+        game.Act(Action::MenuDown);
+    }
+    ASSERT_STREQ(game.GetMenuEntry(game.GetMenuCursor()).label, "Credits");
+    game.Act(Action::MenuSelect);
+    EXPECT_EQ(game.GetMenu(), Menu::Credits);
+    // A card to read: the next key shuts it, and the hero stays put.
+    const Cell at = game.GetHeroCell();
+    game.Act(Action::Forward);
+    EXPECT_EQ(game.GetMenu(), Menu::None);
+    EXPECT_EQ(game.GetHeroCell(), at);
 }
 
 TEST(Interact, AMurkyVialDoesSomething)

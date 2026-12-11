@@ -34,6 +34,16 @@ struct KeyHelp
     const char* does;
 };
 
+// Who made the game: the same as CREDITS.md, a line each.
+constexpr std::array<std::string_view, 6> kCredits = {
+    "Pocket Dungeon by Kirbyrawr.",
+    "Art, sounds and tune: Kirbyrawr,",
+    "with AI assistance (PixelLab).",
+    "Fonts: monogram by datagoblin (CC0),",
+    "JetBrains Mono (SIL OFL 1.1).",
+    "The game: Apache License 2.0.",
+};
+
 constexpr std::array<KeyHelp, 6> kKeys = { {
     { "Arrows", "Walk and turn" },
     { "Q  C", "Step aside" },
@@ -127,6 +137,10 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
     {
         BuildControls(left);
     }
+    else if (menu == Menu::Credits)
+    {
+        BuildCredits(left);
+    }
     else if (menu == Menu::Thing)
     {
         BuildThing(game, left);
@@ -154,6 +168,20 @@ void MenuPanel::BuildControls(int left)
         AddText(left + 92, m_Y + 42 + i * 20, kText, kKeys[i].does);
     }
     AddText(left, m_Y + m_H - 24, kDim, "Any key to start");
+}
+
+void MenuPanel::BuildCredits(int left)
+{
+    // Who made the game, shaped like the keys' card.
+    constexpr int kRows = static_cast<int>(kCredits.size());
+    m_H = 40 + kRows * 20 + 34;
+    AddText(left, m_Y + 10, kAccent, "CREDITS", true);
+    m_DividerY = m_Y + 32;
+    for (int i = 0; i < kRows; ++i)
+    {
+        AddText(left, m_Y + 42 + i * 20, kText, kCredits[i]);
+    }
+    AddText(left, m_Y + m_H - 24, kDim, "Any key to close");
 }
 
 void MenuPanel::BuildThing(const CrawlerGame& game, int left)
@@ -378,10 +406,10 @@ void MenuPanel::BuildList(const CrawlerGame& game, const CrawlerTextures& textur
     }
     else if (menu == Menu::Main)
     {
-        static constexpr std::array<const char*, 7> kHelp = {
+        static constexpr std::array<const char*, 8> kHelp = {
             "What you carry.",           "What you can cast.",          "Home, with all you carry.",
             "Choose your keys.",         "How loud. Enter steps it.",   "What the town asked of you.",
-            "What you have read.",
+            "What you have read.",       "Who made the game.",
         };
         const bool barred = cursor == 2 && cursor < count && game.GetMenuEntry(cursor).count == 0;
         help = cursor >= count || cursor >= static_cast<int>(kHelp.size()) ? ""

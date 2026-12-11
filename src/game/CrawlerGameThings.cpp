@@ -36,12 +36,13 @@ enum class MainLine
     Sound,
     Contracts,
     Notes,
+    Credits,
 };
 
-constexpr std::array<const char*, 7> kMainLines = { "Bag",      "Magic",     "Return to Last Hearth", "Controls",
-                                                    "Sound",    "Contracts", "Notes" };
-constexpr std::array<ItemKind, 7> kMainIcons = { ItemKind::Potion, ItemKind::Scroll, ItemKind::Wing, ItemKind::Key,
-                                                 ItemKind::Duck,   ItemKind::Note,   ItemKind::Page };
+constexpr std::array<const char*, 8> kMainLines = { "Bag",   "Magic",     "Return to Last Hearth", "Controls",
+                                                    "Sound", "Contracts", "Notes",                 "Credits" };
+constexpr std::array<ItemKind, 8> kMainIcons = { ItemKind::Potion, ItemKind::Scroll, ItemKind::Wing, ItemKind::Key,
+                                                 ItemKind::Duck,   ItemKind::Note,   ItemKind::Page, ItemKind::Heart };
 
 constexpr std::array<const char*, 10> kKeyLines = { "Forward",    "Back", "Turn left", "Turn right", "Step left",
                                                     "Step right", "Use",  "Wait",      "Menu",       "Put them back" };
@@ -468,6 +469,7 @@ void CrawlerGame::ChooseInMenu()
             case MainLine::Controls: OpenMenu(Menu::Keys); break;
             case MainLine::Contracts: OpenMenu(Menu::Contracts); break;
             case MainLine::Notes: OpenMenu(Menu::Notes); break;
+            case MainLine::Credits: OpenMenu(Menu::Credits); break;
             default:
             {
                 // How loud: a step up, and round to silence.
