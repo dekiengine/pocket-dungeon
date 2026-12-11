@@ -7,7 +7,7 @@
 // the forge. Deeper zones' materials for the later levels, so the village
 // grows only as fast as the dives get deeper. No engine: rules and layout.
 
-#include "DungeonMap.h"
+#include "world/DungeonMap.h"
 
 #include <cstdint>
 
@@ -16,12 +16,18 @@ namespace Dungeon::Village
 
 enum class Building : uint8_t
 {
-    Blacksmith,  // a better start: attack
-    Apothecary,  // potions to start with
-    Tavern,      // max HP
-    Tower,       // max MP
-    Bank,        // gold kept when you die
-    Lift,        // start deeper, once that zone's boss is beaten
+    // a better start: attack
+    Blacksmith,
+    // potions to start with
+    Apothecary,
+    // max HP
+    Tavern,
+    // max MP
+    Tower,
+    // gold kept when you die
+    Bank,
+    // start deeper, once that zone's boss is beaten
+    Lift,
 };
 constexpr int kBuildings = 6;
 constexpr int kMaxLevel = 3;
@@ -93,7 +99,8 @@ Cell StartCell();
 int StartFacing();
 Cell WellCell();
 Cell LiftCell();
-Cell BarrelCell(int i);  // two beer barrels by the tavern
+// two beer barrels by the tavern
+Cell BarrelCell(int i);
 
 /// The two villagers: where they stand, what they are called and say.
 constexpr int kVillagers = 2;
@@ -131,4 +138,4 @@ const char* KeeperName(int building);
 const char* KeeperAbout(int building);
 const char* KeeperLine(int building, int index);
 
-}  // namespace Dungeon::Village
+}

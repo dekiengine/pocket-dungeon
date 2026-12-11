@@ -1,25 +1,111 @@
 // Making a floor: what monsters and things it gets and where they stand, its torches,
 // props, traps, shop and secrets, and the Seam.
 
-#include "CrawlerGame.h"
+#include "game/CrawlerGame.h"
 
-#include "CrawlerGameData.h"
-#include "Village.h"
+#include "common/FixedString.h"
+#include "game/GameData.h"
+#include "world/Village.h"
 
-#include <cstdio>
+#include <algorithm>
+#include <array>
 #include <initializer_list>
-#include <cstring>
+#include <iterator>
+#include <span>
+#include <utility>
 
 namespace Dungeon
 {
 
 using namespace GameData;
 
+namespace
+{
+
+constexpr uint32_t kSeamFold = 0x5EA3u;
+// How far out from its wall a torch's flame stands.
+constexpr Fix kTorchOut = kFixOne * 40 / 100;
+constexpr int kMostTraps = 4;
+
+/// The first place in `props` with nothing standing, or -1.
+int FreePropSlot(std::span<const Prop> props)
+{
+    for (int i = 0; i < static_cast<int>(props.size()); ++i)
+    {
+        if (!props[i].present)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/// What is said on arriving on a floor, or nothing.
+FixedString<CrawlerGame::kMessageLength> ArrivalLine(const CrawlerGame& game, Random& random, bool ghostHere,
+                                                     bool shardHere, bool echoHere)
+{
+    FixedString<CrawlerGame::kMessageLength> text;
+    const int depth = game.GetDepth();
+    const Legend& legend = game.GetLegend();
+    const DungeonMap& map = game.GetMap();
+    const bool keeperTalks = legend.lastEnding != 1;
+    if (depth > 1 && (depth - 1) % kZoneFloors == 0)
+    {
+        // A new zone.
+        text.Compose("Depth ", depth, ": ", CrawlerGame::ZoneName(game.GetZone()), ".");
+    }
+    else if (game.IsBossFloor())
+    {
+        text.Compose(Lore::VoiceName(legend),
+                     keeperTalks ? ": Meet my pet. Do scream, it likes that." : ": Careful, a big one by the stairs!");
+    }
+    else if (ghostHere)
+    {
+        text.Compose(Lore::VoiceName(legend), ": Someone you know is down here...");
+    }
+    else if (shardHere)
+    {
+        text.Compose(keeperTalks ? Lore::VoiceName(legend) : "Halvard",
+                     keeperTalks ? ": Something of mine is on this floor. LEAVE IT." : ": I feel a piece of me here!");
+    }
+    else if (game.GetShards() > 0 && keeperTalks && random.Chance(40))
+    {
+        text.Compose(Lore::VoiceName(legend), ": Those pieces are mine. Put them down.");
+    }
+    else if (echoHere && random.Chance(50))
+    {
+        text.Assign("A stone hums somewhere nearby...");
+    }
+    else if (random.Chance(30))
+    {
+        text.Assign(Lore::VoiceLine(legend, random.Range(0, 99)));
+    }
+    else if (map.GetPocket().present && random.Chance(60))
+    {
+        text.Assign("The halls here feel folded...");
+    }
+    else if (map.GetVault().present)
+    {
+        text.Assign("A lock rattles somewhere...");
+    }
+    else if (map.GetSecretRoom().present && random.Chance(50))
+    {
+        text.Assign("A cold draft blows from a wall...");
+    }
+    else if (game.GetFeature(0).present && game.GetFeature(0).kind == FeatureKind::Merchant)
+    {
+        text.Assign("Someone is humming nearby.");
+    }
+    return text;
+}
+
+}
+
 MonsterKind CrawlerGame::PickKind()
 {
     // Any kind that lives at this depth; deeper than the last list, the
     // fiercest ones.
-    MonsterKind choices[kMonsterKinds];
+    std::array<MonsterKind, kMonsterKinds> choices{};
     int count = 0;
     for (int k = 0; k < kMonsterKinds; ++k)
     {
@@ -42,30 +128,32 @@ ItemKind CrawlerGame::PickLoot(bool chest)
         ItemKind kind;
         int weight;
     };
-    static constexpr Weight kFloor[] = { { ItemKind::Gold, 18 },    { ItemKind::Vial, 4 },   { ItemKind::Snack, 4 },
-                                         { ItemKind::Lockpick, 3 }, { ItemKind::Gem, 1 },    { ItemKind::Potion, 20 },
-                                         { ItemKind::Chest, 14 },   { ItemKind::Bomb, 12 },  { ItemKind::Scroll, 6 },
-                                         { ItemKind::Wing, 4 },     { ItemKind::Sword, 4 },  { ItemKind::Shield, 4 },
-                                         { ItemKind::Heart, 2 },    { ItemKind::Elixir, 2 }, { ItemKind::Axe, 1 },
-                                         { ItemKind::Spear, 1 } };
-    static constexpr Weight kChest[] = { { ItemKind::Gold, 6 },    { ItemKind::Vial, 4 },   { ItemKind::Snack, 4 },
-                                         { ItemKind::Gem, 4 },     { ItemKind::Goblet, 3 }, { ItemKind::Lockpick, 2 },
-                                         { ItemKind::Potion, 16 }, { ItemKind::Bomb, 12 },  { ItemKind::Scroll, 8 },
-                                         { ItemKind::Key, 6 },     { ItemKind::Wing, 6 },   { ItemKind::Elixir, 6 },
-                                         { ItemKind::Sword, 6 },   { ItemKind::Shield, 6 }, { ItemKind::Heart, 4 },
-                                         { ItemKind::Axe, 3 },     { ItemKind::Spear, 3 },  { ItemKind::Dagger, 2 },
-                                         { ItemKind::Hammer, 2 } };
-    const Weight* table = chest ? kChest : kFloor;
-    const int count = chest ? static_cast<int>(sizeof(kChest) / sizeof(kChest[0]))
-                            : static_cast<int>(sizeof(kFloor) / sizeof(kFloor[0]));
+    static constexpr auto kFloor = std::to_array<Weight>({
+        { ItemKind::Gold, 18 },    { ItemKind::Vial, 4 },   { ItemKind::Snack, 4 },
+        { ItemKind::Lockpick, 3 }, { ItemKind::Gem, 1 },    { ItemKind::Potion, 20 },
+        { ItemKind::Chest, 14 },   { ItemKind::Bomb, 12 },  { ItemKind::Scroll, 6 },
+        { ItemKind::Wing, 4 },     { ItemKind::Sword, 4 },  { ItemKind::Shield, 4 },
+        { ItemKind::Heart, 2 },    { ItemKind::Elixir, 2 }, { ItemKind::Axe, 1 },
+        { ItemKind::Spear, 1 }
+    });
+    static constexpr auto kChest = std::to_array<Weight>({
+        { ItemKind::Gold, 6 },    { ItemKind::Vial, 4 },   { ItemKind::Snack, 4 },
+        { ItemKind::Gem, 4 },     { ItemKind::Goblet, 3 }, { ItemKind::Lockpick, 2 },
+        { ItemKind::Potion, 16 }, { ItemKind::Bomb, 12 },  { ItemKind::Scroll, 8 },
+        { ItemKind::Key, 6 },     { ItemKind::Wing, 6 },   { ItemKind::Elixir, 6 },
+        { ItemKind::Sword, 6 },   { ItemKind::Shield, 6 }, { ItemKind::Heart, 4 },
+        { ItemKind::Axe, 3 },     { ItemKind::Spear, 3 },  { ItemKind::Dagger, 2 },
+        { ItemKind::Hammer, 2 }
+    });
+    const std::span<const Weight> table = chest ? std::span<const Weight>(kChest) : std::span<const Weight>(kFloor);
     int roll = m_Random.Range(0, 99);
-    for (int i = 0; i < count; ++i)
+    for (const Weight& entry : table)
     {
-        if (roll < table[i].weight)
+        if (roll < entry.weight)
         {
-            return Unlocked(table[i].kind);
+            return Unlocked(entry.kind);
         }
-        roll -= table[i].weight;
+        roll -= entry.weight;
     }
     return ItemKind::Gold;
 }
@@ -153,7 +241,7 @@ bool CrawlerGame::CutsNothingOff(Cell c)
 {
     // Features and props already standing are walls for walking. With them
     // as walls, blocking `c` too must cost the start only that one tile.
-    Cell standing[kMaxFeatures + kMaxProps];
+    std::array<Cell, kMaxFeatures + kMaxProps> standing{};
     int count = 0;
     for (const Feature& f : m_Features)
     {
@@ -182,17 +270,18 @@ bool CrawlerGame::CutsNothingOff(Cell c)
         }
         return reached;
     };
-    for (int i = 0; i < count; ++i)
+    const std::span<const Cell> walls = std::span(standing).first(static_cast<std::size_t>(count));
+    for (const Cell wall : walls)
     {
-        m_Map.Set(standing[i].x, standing[i].y, Tile::Wall);
+        m_Map.Set(wall.x, wall.y, Tile::Wall);
     }
     const int before = reachable();
     m_Map.Set(c.x, c.y, Tile::Wall);
     const int after = reachable();
     m_Map.Set(c.x, c.y, Tile::Floor);
-    for (int i = 0; i < count; ++i)
+    for (const Cell wall : walls)
     {
-        m_Map.Set(standing[i].x, standing[i].y, Tile::Floor);
+        m_Map.Set(wall.x, wall.y, Tile::Floor);
     }
     m_Map.ComputeDistances(m_Hero);
     return after == before - 1;
@@ -204,7 +293,7 @@ void CrawlerGame::PlaceTorches()
     // little out from that wall, never two on one wall tile.
     const int wanted = m_Random.Range(4, kMaxTorches);
     int placed = 0;
-    Cell used[kMaxTorches];
+    std::array<Cell, kMaxTorches> used{};
     for (int tries = 0; tries < 80 && placed < wanted; ++tries)
     {
         const Room& room = m_Map.GetRoom(m_Random.Range(0, m_Map.GetRoomCount() - 1));
@@ -215,22 +304,18 @@ void CrawlerGame::PlaceTorches()
         {
             continue;
         }
-        bool taken = false;
-        for (int i = 0; i < placed; ++i)
-        {
-            taken = taken || used[i] == wall;
-        }
-        if (taken)
+        if (std::ranges::contains(std::span(used).first(static_cast<std::size_t>(placed)), wall))
         {
             continue;
         }
-        constexpr int kDx[4] = { 1, 0, -1, 0 };
-        constexpr int kDy[4] = { 0, 1, 0, -1 };
+        static constexpr std::array kDx = { 1, 0, -1, 0 };
+        static constexpr std::array kDy = { 0, 1, 0, -1 };
         used[placed] = wall;
         Torch& t = m_Torches[placed++];
-        t.x = Centre(c.x) + kDx[f] * (kFixOne * 40 / 100);
-        t.y = Centre(c.y) + kDy[f] * (kFixOne * 40 / 100);
-        t.facing = static_cast<uint8_t>((f + 2) & 3);  // out from its wall
+        t.x = Centre(c.x) + kDx[f] * kTorchOut;
+        t.y = Centre(c.y) + kDy[f] * kTorchOut;
+        // out from its wall
+        t.facing = static_cast<uint8_t>((f + 2) & 3);
         t.present = true;
     }
 }
@@ -246,16 +331,16 @@ void CrawlerGame::PlaceProps()
     {
         return;
     }
-    int inRoom[kMaxRooms] = {};
-    uint32_t kindsInRoom[kMaxRooms] = {};
-    int ofKind[kZoneProps + kCommonProps] = {};
+    std::array<int, kMaxRooms> inRoom{};
+    std::array<uint32_t, kMaxRooms> kindsInRoom{};
+    std::array<int, kZoneProps + kCommonProps> ofKind{};
     const auto roomTakes = [&](int room)
     {
         const Room& r = m_Map.GetRoom(room);
         return r.w * r.h >= 24 ? 2 : 1;
     };
     // The rooms in a shuffled order, gone round and round.
-    int order[kMaxRooms];
+    std::array<int, kMaxRooms> order{};
     for (int i = 1; i < rooms; ++i)
     {
         order[i - 1] = i;
@@ -263,9 +348,7 @@ void CrawlerGame::PlaceProps()
     for (int i = rooms - 2; i > 0; --i)
     {
         const int j = m_Random.Range(0, i);
-        const int swap = order[i];
-        order[i] = order[j];
-        order[j] = swap;
+        std::swap(order[i], order[j]);
     }
     int next = 0;
     const auto place = [&](int kind, int extra)
@@ -296,8 +379,9 @@ void CrawlerGame::PlaceProps()
         place(kind, 0);
     }
     // Now and then something anyone could have left.
-    constexpr int kChance[3] = { 35, 25, 30 };  // bookshelf, camp, locked chest
-    for (int common = 0; common < 3; ++common)
+    // bookshelf, camp, locked chest
+    static constexpr std::array kChance = { 35, 25, 30 };
+    for (int common = 0; common < static_cast<int>(kChance.size()); ++common)
     {
         if (m_Random.Chance(kChance[common]))
         {
@@ -359,11 +443,7 @@ void CrawlerGame::PlaceProps()
 
 bool CrawlerGame::PlaceChest(Cell at)
 {
-    int slot = -1;
-    for (int i = 0; i < kMaxProps && slot < 0; ++i)
-    {
-        slot = m_Props[i].present ? -1 : i;
-    }
+    const int slot = FreePropSlot(m_Props);
     if (slot < 0 || at == m_Hero || !IsEmptyFloor(at) || InTheWay(at))
     {
         return false;
@@ -429,20 +509,28 @@ void CrawlerGame::PlaceThemedRoom()
     // table): the sealed ones went on living down here.
     struct Theme
     {
-        uint8_t things[5];
+        std::array<uint8_t, 5> things;
         uint8_t count;
     };
-    constexpr Theme kThemes[] = {
-        { { kBookshelf, kBookshelf, kBookshelf }, 3 },                   // a library
-        { { kCrate, kCrate, kAleBarrel, kPots, kPots }, 5 },             // a storeroom
-        { { kCoffin, kCoffin, kGravestone, kGravestone, kShrine }, 5 },  // a crypt
-        { { kShrine, kShrine, kSentinel, kSentinel }, 4 },               // a chapel
-        { { kWeaponRack, kAnvil, kSentinel }, 3 },                       // an armoury
-        { { kCamp, kPack, kAleBarrel }, 3 },                             // a camp
-        { { kBush, kBush, kMushrooms, kMushrooms }, 4 },                 // a garden
-        { { kOldChest, kOldChest, kSentinel }, 3 },                      // a treasury
-    };
-    constexpr int kThemeCount = static_cast<int>(sizeof(kThemes) / sizeof(kThemes[0]));
+    static constexpr std::array<Theme, 8> kThemes = { {
+        // a library
+        { { kBookshelf, kBookshelf, kBookshelf }, 3 },
+        // a storeroom
+        { { kCrate, kCrate, kAleBarrel, kPots, kPots }, 5 },
+        // a crypt
+        { { kCoffin, kCoffin, kGravestone, kGravestone, kShrine }, 5 },
+        // a chapel
+        { { kShrine, kShrine, kSentinel, kSentinel }, 4 },
+        // an armoury
+        { { kWeaponRack, kAnvil, kSentinel }, 3 },
+        // a camp
+        { { kCamp, kPack, kAleBarrel }, 3 },
+        // a garden
+        { { kBush, kBush, kMushrooms, kMushrooms }, 4 },
+        // a treasury
+        { { kOldChest, kOldChest, kSentinel }, 3 },
+    } };
+    constexpr int kThemeCount = static_cast<int>(kThemes.size());
     const int rooms = m_Map.GetRoomCount();
     for (int tries = 0; tries < 12; ++tries)
     {
@@ -463,11 +551,7 @@ void CrawlerGame::PlaceThemedRoom()
 
 bool CrawlerGame::TryPlaceProp(int kind, int roomIndex, Cell near, bool any)
 {
-    int slot = -1;
-    for (int i = 0; i < kMaxProps && slot < 0; ++i)
-    {
-        slot = m_Props[i].present ? -1 : i;
-    }
+    const int slot = FreePropSlot(m_Props);
     if (slot < 0 || roomIndex < 0 || roomIndex >= m_Map.GetRoomCount())
     {
         return false;
@@ -567,8 +651,7 @@ void CrawlerGame::PlaceTraps()
     {
         return;
     }
-    int wanted = m_Random.Range(0, 1 + m_Depth / 4);
-    wanted = wanted < 4 ? wanted : 4;
+    const int wanted = std::min(m_Random.Range(0, 1 + m_Depth / 4), kMostTraps);
     const Hideout& secret = m_Map.GetSecretRoom();
     const Hideout& vault = m_Map.GetVault();
     for (int i = 0; i < wanted; ++i)
@@ -597,6 +680,7 @@ void CrawlerGame::PlaceTraps()
 void CrawlerGame::StockShop()
 {
     m_GoodsCount = 0;
+    const int most = static_cast<int>(std::size(m_Goods));
     const auto add = [&](ItemKind kind)
     {
         for (int i = 0; i < m_GoodsCount; ++i)
@@ -606,7 +690,7 @@ void CrawlerGame::StockShop()
                 return;
             }
         }
-        if (m_GoodsCount < 4)
+        if (m_GoodsCount < most)
         {
             MenuEntry& e = m_Goods[m_GoodsCount++];
             e.item = kind;
@@ -628,11 +712,11 @@ void CrawlerGame::StockShop()
     {
         add(ItemKind::Key);
     }
-    constexpr ItemKind kOthers[] = { ItemKind::Lockpick, ItemKind::Scroll, ItemKind::Wing,  ItemKind::Elixir,
-                                     ItemKind::Sword,    ItemKind::Shield, ItemKind::Key,   ItemKind::Axe,
-                                     ItemKind::Spear,    ItemKind::Dagger, ItemKind::Hammer };
-    constexpr int kOtherCount = static_cast<int>(sizeof(kOthers) / sizeof(kOthers[0]));
-    for (int tries = 0; tries < 20 && m_GoodsCount < 4; ++tries)
+    static constexpr std::array kOthers = { ItemKind::Lockpick, ItemKind::Scroll, ItemKind::Wing,  ItemKind::Elixir,
+                                            ItemKind::Sword,    ItemKind::Shield, ItemKind::Key,   ItemKind::Axe,
+                                            ItemKind::Spear,    ItemKind::Dagger, ItemKind::Hammer };
+    constexpr int kOtherCount = static_cast<int>(kOthers.size());
+    for (int tries = 0; tries < 20 && m_GoodsCount < most; ++tries)
     {
         const ItemKind kind = Unlocked(kOthers[m_Random.Range(0, kOtherCount - 1)]);
         if (!IsWeaponItem(kind) || kind != WeaponItem(m_Weapon))
@@ -657,12 +741,9 @@ bool CrawlerGame::BossAlive() const
 void CrawlerGame::EnterFloor(int depth)
 {
     m_Depth = depth;
-    if (depth > m_Deepest)
-    {
-        m_Deepest = depth;
-    }
+    m_Deepest = std::max(m_Deepest, depth);
     // The Seam is another map: the same floor, folded.
-    m_Map.Generate(m_InSeam ? m_Seed ^ 0x5EA3u : m_Seed, depth);
+    m_Map.Generate(m_InSeam ? m_Seed ^ kSeamFold : m_Seed, depth);
     m_EchoOnFloor = -1;
     m_WallBlows = 0;
     m_HollowSaid = false;
@@ -795,6 +876,7 @@ void CrawlerGame::EnterFloor(int depth)
     m_Map.ComputeDistances(m_Hero);
     PlacePillars();
     PlaceProps();
+    const auto empty = [&](Cell c) { return IsEmptyFloor(c) && m_Map.DistanceAt(c) != DungeonMap::kUnreached; };
     // A loose brick now and then, and a note that may tell of a secret.
     if (m_Random.Chance(55))
     {
@@ -803,7 +885,6 @@ void CrawlerGame::EnterFloor(int depth)
     if (m_Random.Chance(45))
     {
         Cell at;
-        const auto empty = [&](Cell c) { return IsEmptyFloor(c) && m_Map.DistanceAt(c) != DungeonMap::kUnreached; };
         if (m_Map.RandomFloor(m_Random, empty, at))
         {
             PlaceItem(ItemKind::Note, at);
@@ -826,8 +907,8 @@ void CrawlerGame::EnterFloor(int depth)
     // The boss guards the stairs.
     if (IsBossFloor())
     {
-        constexpr MonsterKind kBosses[3] = { MonsterKind::Mimic, MonsterKind::Grubking, MonsterKind::Hydragon };
-        const MonsterKind boss = kBosses[(depth / 5 - 1) % 3];
+        static constexpr std::array kBosses = { MonsterKind::Mimic, MonsterKind::Grubking, MonsterKind::Hydragon };
+        const MonsterKind boss = kBosses[(depth / 5 - 1) % static_cast<int>(kBosses.size())];
         const Cell stairs = m_Map.GetStairs();
         for (int f = 0; f < 4; ++f)
         {
@@ -853,7 +934,7 @@ void CrawlerGame::EnterFloor(int depth)
             }
         }
     }
-    const int monsterCount = 3 + depth < kMaxMonsters - 4 ? 3 + depth : kMaxMonsters - 4;
+    const int monsterCount = std::min(3 + depth, kMaxMonsters - 4);
     for (int i = 0; i < monsterCount; ++i)
     {
         Cell at;
@@ -888,7 +969,6 @@ void CrawlerGame::EnterFloor(int depth)
     for (int i = 0; i < itemCount; ++i)
     {
         Cell at;
-        const auto empty = [&](Cell c) { return IsEmptyFloor(c) && m_Map.DistanceAt(c) != DungeonMap::kUnreached; };
         if (!m_Map.RandomFloor(m_Random, empty, at))
         {
             break;
@@ -904,7 +984,6 @@ void CrawlerGame::EnterFloor(int depth)
     if (m_PagesKnown < kLorePages && m_Random.Chance(30))
     {
         Cell at;
-        const auto empty = [&](Cell c) { return IsEmptyFloor(c) && m_Map.DistanceAt(c) != DungeonMap::kUnreached; };
         if (m_Map.RandomFloor(m_Random, empty, at))
         {
             PlaceItem(ItemKind::Page, at);
@@ -914,7 +993,6 @@ void CrawlerGame::EnterFloor(int depth)
     if (vault.present && m_Random.Chance(60))
     {
         Cell at;
-        const auto empty = [&](Cell c) { return IsEmptyFloor(c) && m_Map.DistanceAt(c) != DungeonMap::kUnreached; };
         if (m_Map.RandomFloor(m_Random, empty, at))
         {
             PlaceItem(ItemKind::Key, at);
@@ -924,66 +1002,10 @@ void CrawlerGame::EnterFloor(int depth)
     StockShop();
 
     m_Map.ComputeView(m_Hero, 6);
-    char text[kMessageLength];
-    const bool keeperTalks = m_Legend.lastEnding != 1;
-    if (depth > 1 && (depth - 1) % kZoneFloors == 0)
+    const FixedString<kMessageLength> text = ArrivalLine(*this, m_Random, ghostHere, m_ShardHere, m_EchoOnFloor >= 0);
+    if (!text.Empty())
     {
-        // A new zone.
-        std::snprintf(text, sizeof(text), "Depth %d: %s.", depth, ZoneName(GetZone()));
-    }
-    else if (IsBossFloor())
-    {
-        std::snprintf(text, sizeof(text),
-                      keeperTalks ? "%s: Meet my pet. Do scream, it likes that."
-                                  : "%s: Careful, a big one by the stairs!",
-                      Lore::VoiceName(m_Legend));
-    }
-    else if (ghostHere)
-    {
-        std::snprintf(text, sizeof(text), "%s: Someone you know is down here...", Lore::VoiceName(m_Legend));
-    }
-    else if (m_ShardHere)
-    {
-        std::snprintf(text, sizeof(text),
-                      keeperTalks ? "%s: Something of mine is on this floor. LEAVE IT."
-                                  : "%s: I feel a piece of me here!",
-                      keeperTalks ? Lore::VoiceName(m_Legend) : "Halvard");
-    }
-    else if (m_Shards > 0 && keeperTalks && m_Random.Chance(40))
-    {
-        std::snprintf(text, sizeof(text), "%s: Those pieces are mine. Put them down.", Lore::VoiceName(m_Legend));
-    }
-    else if (m_EchoOnFloor >= 0 && m_Random.Chance(50))
-    {
-        std::snprintf(text, sizeof(text), "A stone hums somewhere nearby...");
-    }
-    else if (m_Random.Chance(30))
-    {
-        std::snprintf(text, sizeof(text), "%s", Lore::VoiceLine(m_Legend, m_Random.Range(0, 99)));
-    }
-    else if (pocket.present && m_Random.Chance(60))
-    {
-        std::snprintf(text, sizeof(text), "The halls here feel folded...");
-    }
-    else if (vault.present)
-    {
-        std::snprintf(text, sizeof(text), "A lock rattles somewhere...");
-    }
-    else if (secret.present && m_Random.Chance(50))
-    {
-        std::snprintf(text, sizeof(text), "A cold draft blows from a wall...");
-    }
-    else if (m_Features[0].present && m_Features[0].kind == FeatureKind::Merchant)
-    {
-        std::snprintf(text, sizeof(text), "Someone is humming nearby.");
-    }
-    else
-    {
-        text[0] = 0;
-    }
-    if (text[0] != 0)
-    {
-        Say(text);
+        Say(text.CStr());
     }
     else
     {
@@ -1117,4 +1139,5 @@ bool CrawlerGame::PlaceEchoStone()
     }
     return false;
 }
-}  // namespace Dungeon
+
+}

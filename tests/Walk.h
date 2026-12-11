@@ -3,7 +3,7 @@
 // Walking the hero about in tests: settle a glide, face a way, walk to a
 // tile round whatever is in the way, find a tile, stand beside a thing.
 
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 
 namespace Dungeon::TestWalk
 {

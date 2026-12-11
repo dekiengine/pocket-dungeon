@@ -1,8 +1,10 @@
-#include "PixelText.h"
+#include "render/PixelText.h"
 
-#include "Font.gen.h"
+#include "render/Font.gen.h"
 
-#include <cstring>
+#include <algorithm>
+#include <array>
+#include <cstddef>
 
 namespace Dungeon::PixelText
 {
@@ -10,26 +12,39 @@ namespace Dungeon::PixelText
 namespace
 {
 
+// A shift of a pass, in font pixels.
+struct Offset
+{
+    int dx = 0;
+    int dy = 0;
+};
+
+// The outline's passes: a font pixel each way round.
+constexpr std::array<Offset, 8> kAround = {
+    { { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 }, { 1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 } }
+};
+
 // One pass of the letters in one colour (or the gradient), shifted by
 // (dx, dy) font pixels.
 void Pass(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int clipRight, int x, int y,
-          const char* text, int scale, uint16_t colour, const uint16_t* gradient, int dx, int dy)
+          std::string_view text, int scale, uint16_t colour, const uint16_t* gradient, int dx, int dy)
 {
     x += dx * scale;
     y += dy * scale;
     const int height = Font::kHeight * scale;
-    const int top = y > firstRow ? y : firstRow;
-    const int bottom = y + height < firstRow + rowCount ? y + height : firstRow + rowCount;
+    const int top = std::max(y, firstRow);
+    const int bottom = std::min(y + height, firstRow + rowCount);
     for (int row = top; row < bottom; ++row)
     {
         const int gy = (row - y) / scale;
         const uint16_t c = gradient ? gradient[gy] : colour;
         uint16_t* out = dst + (row - firstRow) * stride;
-        int cx = x;
-        for (const char* p = text; *p != 0; ++p, cx += Font::kWidth * scale)
+        const int letterWidth = Font::kWidth * scale;
+        for (std::size_t i = 0; i < text.size(); ++i)
         {
-            const int code = static_cast<unsigned char>(*p);
-            if (code < Font::kFirst || code > Font::kLast || cx >= clipRight || cx + Font::kWidth * scale <= clipLeft)
+            const int code = static_cast<unsigned char>(text[i]);
+            const int letterX = x + static_cast<int>(i) * letterWidth;
+            if (code < Font::kFirst || code > Font::kLast || letterX >= clipRight || letterX + letterWidth <= clipLeft)
             {
                 continue;
             }
@@ -40,7 +55,7 @@ void Pass(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, i
                 {
                     continue;
                 }
-                const int px = cx + bx * scale;
+                const int px = letterX + bx * scale;
                 for (int s = 0; s < scale; ++s)
                 {
                     if (px + s >= clipLeft && px + s < clipRight)
@@ -53,11 +68,11 @@ void Pass(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, i
     }
 }
 
-}  // namespace
+}
 
-int Width(const char* text, int scale)
+int Width(std::string_view text, int scale)
 {
-    return static_cast<int>(std::strlen(text)) * Font::kWidth * scale;
+    return static_cast<int>(text.size()) * Font::kWidth * scale;
 }
 
 int Height(int scale)
@@ -66,9 +81,9 @@ int Height(int scale)
 }
 
 void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int clipRight, int x, int y,
-          const char* text, const Style& style)
+          std::string_view text, const Style& style)
 {
-    const int s = style.scale > 0 ? style.scale : 1;
+    const int s = std::max(style.scale, 1);
     // Rows the text cannot touch (with its outline and shadow) cost nothing.
     if (y + (Font::kHeight + 2) * s <= firstRow || y - s >= firstRow + rowCount)
     {
@@ -80,15 +95,13 @@ void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, i
     }
     if (style.outlined)
     {
-        constexpr int kAround[8][2] = { { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 },
-                                        { 1, 0 },   { -1, 1 }, { 0, 1 },  { 1, 1 } };
-        for (const auto& d : kAround)
+        for (const Offset& d : kAround)
         {
-            Pass(dst, stride, firstRow, rowCount, clipLeft, clipRight, x, y, text, s, style.outline, nullptr, d[0],
-                 d[1]);
+            Pass(dst, stride, firstRow, rowCount, clipLeft, clipRight, x, y, text, s, style.outline, nullptr, d.dx,
+                 d.dy);
         }
     }
     Pass(dst, stride, firstRow, rowCount, clipLeft, clipRight, x, y, text, s, style.colour, style.gradient, 0, 0);
 }
 
-}  // namespace Dungeon::PixelText
+}

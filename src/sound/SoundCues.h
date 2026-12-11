@@ -4,8 +4,8 @@
 // the sound chip (Chip.h) for a sound when something changed. A step, a
 // blow, gold, a menu's line, a lid coming up, someone speaking. No engine.
 
-#include "../world/CrawlerGame.h"
-#include "Chip.h"
+#include "game/CrawlerGame.h"
+#include "sound/Chip.h"
 
 namespace Dungeon
 {
@@ -44,11 +44,17 @@ private:
     int m_Typed = 0;
     uint32_t m_Result = 0;
     bool m_Revealed = true;
-    int m_AmbientMs = 6000;          // until the place's next noise
-    int m_HeartMs = 0;               // until the next heartbeat
-    uint32_t m_Chance = 0x2F6E2B1u;  // for when the noises come
+    // until the place's next noise
+    int m_AmbientMs = 6000;
+    // until the next heartbeat
+    int m_HeartMs = 0;
+    // for when the noises come
+    uint32_t m_Chance = 0x2F6E2B1u;
 
     static int CarriedIn(const CrawlerGame& game);
+    // What is so now, to tell the next change by.
+    void Remember(const CrawlerGame& game);
+    void PlayPlace(const CrawlerGame& game, int ms, Chip::Player& player);
 };
 
-}  // namespace Dungeon
+}

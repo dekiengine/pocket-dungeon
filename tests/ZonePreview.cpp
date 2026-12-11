@@ -3,7 +3,7 @@
 // reflections: the zones' looks on a PC. Not a test: a preview.
 // Usage: ZonePreview <out>
 
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 #include "../src/render/Raycaster.h"
 #include "RayStorage.h"
 #include "../src/render/Textures.gen.h"

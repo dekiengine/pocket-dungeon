@@ -1,8 +1,10 @@
-#include "Raycaster.h"
+#include "render/Raycaster.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
-#include <cstring>
+#include <utility>
 
 namespace Dungeon
 {
@@ -21,6 +23,16 @@ constexpr Fix kMinDepth = kFixOne / 64;
 // The most cells a ray crosses before giving up: more than the map is wide.
 constexpr int kMaxSteps = 64;
 
+// The most impossible doors a ray goes through.
+constexpr int kMaxCrossings = 4;
+
+// A wall taller than this on screen is drawn this tall, from half of it above
+// the view to half below: its rows stay in 16 bits.
+constexpr int kMaxLineHeight = 30000;
+
+// A sprite is never more rows or columns than this.
+constexpr int kMaxSpriteSize = 4000;
+
 Fix Mul(Fix a, Fix b)
 {
     return static_cast<Fix>((static_cast<int64_t>(a) * b) >> kFixShift);
@@ -35,7 +47,14 @@ Fix Reciprocal(Fix v)
         return INT32_MAX;
     }
     const uint32_t r = 0xFFFFFFFFu / (v < 0 ? 0u - static_cast<uint32_t>(v) : static_cast<uint32_t>(v));
-    return r > static_cast<uint32_t>(INT32_MAX) ? INT32_MAX : static_cast<Fix>(r);
+    return static_cast<Fix>(std::min(r, static_cast<uint32_t>(INT32_MAX)));
+}
+
+// Steps of shade are counted in eighths of the way to dark, whatever number
+// of levels a texture has: this many levels make one, at least one.
+constexpr int LevelsPerEighth(int levels)
+{
+    return levels >= 8 ? levels / 8 : 1;
 }
 
 uint16_t Blend565(uint16_t a, uint16_t b, int t, int span)
@@ -49,13 +68,13 @@ uint16_t Blend565(uint16_t a, uint16_t b, int t, int span)
     return static_cast<uint16_t>((r << 11) | (g << 5) | bl);
 }
 
-}  // namespace
+}
 
 Fix Raycaster::Sin(int angle)
 {
     // Built once from the C library: the only floating point in here, and
     // never in a frame.
-    static Fix table[kAngleSteps];
+    static std::array<Fix, kAngleSteps> table;
     static bool built = false;
     if (!built)
     {
@@ -82,13 +101,13 @@ size_t Aligned(size_t bytes)
     return (bytes + 7) & ~static_cast<size_t>(7);
 }
 
-}  // namespace
+}
 
 size_t Raycaster::StorageBytes(int width, int height, int pixelSize)
 {
-    const int pixel = pixelSize >= 2 ? 2 : 1;
-    const size_t w = static_cast<size_t>((width < kMaxWidth ? width : kMaxWidth) / pixel);
-    const size_t h = static_cast<size_t>((height < kMaxWidth ? height : kMaxWidth) / pixel);
+    const int pixel = std::clamp(pixelSize, 1, 2);
+    const size_t w = static_cast<size_t>(std::min(width, kMaxWidth) / pixel);
+    const size_t h = static_cast<size_t>(std::min(height, kMaxWidth) / pixel);
     return Aligned(w * sizeof(Column)) + Aligned(h * sizeof(FloorRow)) + Aligned(kMaxPlaced * sizeof(Placed)) +
            Aligned(w * sizeof(Fix)) + Aligned(h * sizeof(uint16_t)) +
            (pixel == 2 ? Aligned(kScratchRows * w * sizeof(uint16_t)) : 0);
@@ -117,8 +136,8 @@ void Raycaster::LayOut()
         m_Scratch = nullptr;
         return;
     }
-    std::memset(m_Storage, 0, m_StorageBytes);
     uint8_t* at = static_cast<uint8_t*>(m_Storage);
+    std::fill_n(at, m_StorageBytes, uint8_t{ 0 });
     const auto take = [&at](size_t bytes)
     {
         uint8_t* here = at;
@@ -141,8 +160,8 @@ void Raycaster::LayOut()
 
 void Raycaster::SetSize(int width, int height)
 {
-    m_Width = (width < kMaxWidth ? width : kMaxWidth) / m_Pixel;
-    m_Height = (height < kMaxWidth ? height : kMaxWidth) / m_Pixel;
+    m_Width = std::min(width, kMaxWidth) / m_Pixel;
+    m_Height = std::min(height, kMaxWidth) / m_Pixel;
     LayOut();
 }
 
@@ -160,7 +179,7 @@ uint32_t TileHash(int x, int y)
     return h;
 }
 
-}  // namespace
+}
 
 void Raycaster::SetLights(const Fix* xs, const Fix* ys, int count, Fix radius)
 {
@@ -171,7 +190,7 @@ void Raycaster::SetLights(const Fix* xs, const Fix* ys, int count, Fix radius)
         m_LightY[m_LightCount] = ys[i];
         ++m_LightCount;
     }
-    m_LightRadius = radius > kFixOne / 4 ? radius : kFixOne / 4;
+    m_LightRadius = std::max<Fix>(radius, kFixOne / 4);
 }
 
 namespace
@@ -180,7 +199,9 @@ namespace
 // The order pixels turn to the next shade as it nears: a 4x4 pattern, by row
 // then column. A pixel takes the darker shade when its number is below the
 // shade's sixteenths.
-constexpr uint8_t kDither[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+constexpr std::array<std::array<uint8_t, 4>, 4> kDither = {
+    { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } }
+};
 
 // A light's brightness at its middle and the most it adds, in 128ths of
 // the way from dark to bright: a torch lifts what is beside it nearly out of
@@ -188,7 +209,7 @@ constexpr uint8_t kDither[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 
 constexpr int kLightStrength = 150;
 constexpr int kLightMost = 104;
 
-}  // namespace
+}
 
 DUNGEON_HOT int Raycaster::LightBoost(Fix x, Fix y) const
 {
@@ -208,10 +229,10 @@ DUNGEON_HOT int Raycaster::LightBoost(Fix x, Fix y) const
         if (d2 < r2)
         {
             const int boost = static_cast<int>(kLightStrength * (r2 - d2) / r2);
-            best = boost > best ? boost : best;
+            best = std::max(boost, best);
         }
     }
-    return best > kLightMost ? kLightMost : best;
+    return std::min(best, kLightMost);
 }
 
 void Raycaster::SetWalls(const Texture* const* walls, int count)
@@ -250,7 +271,7 @@ void Raycaster::SetFloorColours(uint16_t ceilingFar, uint16_t ceilingNear, uint1
     for (int y = 0; y < m_Height && m_RowColour; ++y)
     {
         // How far from the horizon this row is, 0 at the horizon.
-        const int fromHorizon = y < half ? half - y : y - half;
+        const int fromHorizon = std::abs(y - half);
         m_RowColour[y] = y < half ? Blend565(ceilingFar, ceilingNear, fromHorizon, half)
                                   : Blend565(floorFar, floorNear, fromHorizon, half);
     }
@@ -265,7 +286,7 @@ int Raycaster::ShadeLevel(Fix depth, int levels) const
     // depth * levels / reach, in 32-bit divisions.
     const Fix step = m_LightReach / levels;
     const int level = step > 0 ? depth / step : 0;
-    return level < levels - 1 ? level : levels - 1;
+    return std::min(level, levels - 1);
 }
 
 int Raycaster::Shade16(Fix depth, int levels) const
@@ -280,42 +301,36 @@ int Raycaster::Shade16(Fix depth, int levels) const
     // as a shade: those go to the whole level.
     const int part = shade & 15;
     shade = part < 3 ? shade - part : (part > 13 ? shade - part + 16 : shade);
-    return shade < (levels - 1) * 16 ? shade : (levels - 1) * 16;
+    return std::min(shade, (levels - 1) * 16);
 }
 
-void Raycaster::Prepare(const DungeonMap& map, Fix x, Fix y, int angle, const Billboard* billboards, int count)
+// Each tile's floor and ceiling: which, and turned how. The same for a
+// tile every frame, worked out again only when the floors change.
+void Raycaster::StyleTiles()
 {
-    if (!m_Columns)
+    if (m_StyledFloors == m_FloorCount)
     {
-        return;  // no storage yet
+        return;
     }
-    const Fix dirX = Cos(angle);
-    const Fix dirY = Sin(angle);
-    // The camera plane points to the viewer's right: with y growing down the
-    // screen's map, that is (-dirY, dirX).
-    const Fix planeX = Mul(-dirY, kPlaneLength);
-    const Fix planeY = Mul(dirX, kPlaneLength);
-    m_Horizon = m_Height / 2 + m_HorizonOffset / m_Pixel;
-    m_MapLooks = map.GetLooks();
-    // Each tile's floor and ceiling: which, and turned how. The same for a
-    // tile every frame, worked out again only when the floors change.
-    for (int ty = 0; ty < kMapHeight && m_StyledFloors != m_FloorCount; ++ty)
+    // Out of 100: how many tiles take the second floor.
+    constexpr uint32_t kSecondFloorShare = 30;
+    for (int ty = 0; ty < kMapHeight; ++ty)
     {
         for (int tx = 0; tx < kMapWidth; ++tx)
         {
             const uint32_t h = TileHash(tx, ty);
-            const bool second = m_FloorCount > 1 && ((h >> 3) % 100) < 30;
+            const bool second = m_FloorCount > 1 && ((h >> 3) % 100) < kSecondFloorShare;
             m_CellStyle[ty * kMapWidth + tx] =
                 static_cast<uint8_t>((h & 7) | (second ? 8 : 0) | (((h >> 12) & 7) << 5));
         }
     }
     m_StyledFloors = m_FloorCount;
-    PrepareFloorRows(x, y, dirX, dirY, planeX, planeY);
-    // Which tiles a shadow falls on.
-    for (uint8_t& cell : m_ShadowCell)
-    {
-        cell = 0;
-    }
+}
+
+// Which tiles a shadow falls on.
+void Raycaster::MarkShadows()
+{
+    m_ShadowCell.fill(0);
     for (int i = 0; i < m_ShadowInputCount; ++i)
     {
         const Shadow& s = m_ShadowInput[i];
@@ -323,19 +338,20 @@ void Raycaster::Prepare(const DungeonMap& map, Fix x, Fix y, int angle, const Bi
         const int x1 = (s.x + s.radius) >> kFixShift;
         const int y0 = (s.y - s.radius) >> kFixShift;
         const int y1 = (s.y + s.radius) >> kFixShift;
-        for (int ty = y0 < 0 ? 0 : y0; ty <= y1 && ty < kMapHeight; ++ty)
+        for (int ty = std::max(y0, 0); ty <= y1 && ty < kMapHeight; ++ty)
         {
-            for (int tx = x0 < 0 ? 0 : x0; tx <= x1 && tx < kMapWidth; ++tx)
+            for (int tx = std::max(x0, 0); tx <= x1 && tx < kMapWidth; ++tx)
             {
                 m_ShadowCell[ty * kMapWidth + tx] = static_cast<uint8_t>(i + 1);
             }
         }
     }
-    // Which tiles a light reaches: for each, the light nearest its middle.
-    for (uint8_t& cell : m_LightCell)
-    {
-        cell = 0;
-    }
+}
+
+// Which tiles a light reaches: for each, the light nearest its middle.
+void Raycaster::MarkLights()
+{
+    m_LightCell.fill(0);
     {
         const int32_t r = m_LightRadius >> 8;
         m_LightR2 = r * r;
@@ -347,9 +363,9 @@ void Raycaster::Prepare(const DungeonMap& map, Fix x, Fix y, int angle, const Bi
         const int x1 = (m_LightX[i] + m_LightRadius) >> kFixShift;
         const int y0 = (m_LightY[i] - m_LightRadius) >> kFixShift;
         const int y1 = (m_LightY[i] + m_LightRadius) >> kFixShift;
-        for (int ty = y0 < 0 ? 0 : y0; ty <= y1 && ty < kMapHeight; ++ty)
+        for (int ty = std::max(y0, 0); ty <= y1 && ty < kMapHeight; ++ty)
         {
-            for (int tx = x0 < 0 ? 0 : x0; tx <= x1 && tx < kMapWidth; ++tx)
+            for (int tx = std::max(x0, 0); tx <= x1 && tx < kMapWidth; ++tx)
             {
                 uint8_t& cell = m_LightCell[ty * kMapWidth + tx];
                 const auto away = [&](int light)
@@ -365,24 +381,25 @@ void Raycaster::Prepare(const DungeonMap& map, Fix x, Fix y, int angle, const Bi
             }
         }
     }
-    if (m_Sky && m_Sky->index)
-    {
-        // The sky goes round six times; the view sees about 66 degrees of
-        // the 360 (0.1855 of the way round).
-        constexpr int kSkyRepeats = 6;
-        const int64_t round = static_cast<int64_t>(m_Sky->size) * kSkyRepeats << kFixShift;
-        m_SkyDu = static_cast<Fix>(round * 1855 / 10000 / m_Width);
-        // And drifts by itself, a texel every half second.
-        const int64_t drift = (static_cast<int64_t>(m_TimeMs) * (kFixOne / 500)) % round;
-        m_SkyU0 = static_cast<Fix>(round * (angle & (kAngleSteps - 1)) / kAngleSteps + drift -
-                                   static_cast<int64_t>(m_SkyDu) * m_Width / 2);
-    }
-    for (int column = 0; column < m_Width; ++column)
-    {
-        CastColumn(map, column, x, y, dirX, dirY, planeX, planeY);
-    }
-    // A wall seen square on is one shade all across: mixing two there would
-    // only show the pattern, so it takes the nearer of the two whole.
+}
+
+void Raycaster::AimSky(int angle)
+{
+    // The sky goes round six times; the view sees about 66 degrees of
+    // the 360 (0.1855 of the way round).
+    constexpr int kSkyRepeats = 6;
+    const int64_t round = static_cast<int64_t>(m_Sky->size) * kSkyRepeats << kFixShift;
+    m_SkyDu = static_cast<Fix>(round * 1855 / 10000 / m_Width);
+    // And drifts by itself, a texel every half second.
+    const int64_t drift = (static_cast<int64_t>(m_TimeMs) * (kFixOne / 500)) % round;
+    m_SkyU0 = static_cast<Fix>(round * (angle & (kAngleSteps - 1)) / kAngleSteps + drift -
+                               static_cast<int64_t>(m_SkyDu) * m_Width / 2);
+}
+
+// A wall seen square on is one shade all across: mixing two there would
+// only show the pattern, so it takes the nearer of the two whole.
+void Raycaster::EvenOutFlatWalls()
+{
     constexpr int kFlatRun = 8;
     for (int from = 0; from < m_Width;)
     {
@@ -407,6 +424,36 @@ void Raycaster::Prepare(const DungeonMap& map, Fix x, Fix y, int angle, const Bi
         }
         from = to;
     }
+}
+
+void Raycaster::Prepare(const DungeonMap& map, Fix x, Fix y, int angle, const Billboard* billboards, int count)
+{
+    if (!m_Columns)
+    {
+        // no storage yet
+        return;
+    }
+    const Fix dirX = Cos(angle);
+    const Fix dirY = Sin(angle);
+    // The camera plane points to the viewer's right: with y growing down the
+    // screen's map, that is (-dirY, dirX).
+    const Fix planeX = Mul(-dirY, kPlaneLength);
+    const Fix planeY = Mul(dirX, kPlaneLength);
+    m_Horizon = m_Height / 2 + m_HorizonOffset / m_Pixel;
+    m_MapLooks = map.GetLooks();
+    StyleTiles();
+    PrepareFloorRows(x, y, dirX, dirY, planeX, planeY);
+    MarkShadows();
+    MarkLights();
+    if (m_Sky && m_Sky->index)
+    {
+        AimSky(angle);
+    }
+    for (int column = 0; column < m_Width; ++column)
+    {
+        CastColumn(map, column, x, y, dirX, dirY, planeX, planeY);
+    }
+    EvenOutFlatWalls();
     PlaceBillboards(map, billboards, count, x, y, dirX, dirY, planeX, planeY);
     m_ViewX = x;
     m_ViewY = y;
@@ -429,7 +476,7 @@ int Log2(int size)
     return shift;
 }
 
-}  // namespace
+}
 
 DUNGEON_HOT void Raycaster::PrepareFloorRows(Fix posX, Fix posY, Fix dirX, Fix dirY, Fix planeX, Fix planeY)
 {
@@ -465,7 +512,8 @@ DUNGEON_HOT void Raycaster::PrepareFloorRows(Fix posX, Fix posY, Fix dirX, Fix d
         const int shade = Shade16(distance, texture->levels);
         r.paletteOffset = (shade >> 4) * texture->colours;
         r.dither = static_cast<uint8_t>(shade & 15);
-        r.valid = !roofed;  // the sky is drawn there; the cloth goes over it after
+        // the sky is drawn there; the cloth goes over it after
+        r.valid = !roofed;
         r.canopy = roofed;
         r.isFloor = below;
     }
@@ -534,7 +582,7 @@ DUNGEON_HOT void Raycaster::CastColumn(const DungeonMap& map, int x, Fix posX, F
             side = 1;
             heading = stepY > 0 ? 1 : 3;
         }
-        const Portal* portal = portals < 4 ? map.PortalEntering({ mapX, mapY }, heading) : nullptr;
+        const Portal* portal = portals < kMaxCrossings ? map.PortalEntering({ mapX, mapY }, heading) : nullptr;
         if (portal)
         {
             ++portals;
@@ -573,25 +621,17 @@ DUNGEON_HOT void Raycaster::CastColumn(const DungeonMap& map, int x, Fix posX, F
         hit = map.BlocksSight({ mapX, mapY });
     }
 
-    int64_t depth64 = side == 0 ? sideX - deltaX : sideY - deltaY;
-    if (depth64 < kMinDepth)
-    {
-        depth64 = kMinDepth;
-    }
-    if (depth64 > INT32_MAX)
-    {
-        depth64 = INT32_MAX;
-    }
+    const int64_t depth64 = std::clamp<int64_t>(side == 0 ? sideX - deltaX : sideY - deltaY, kMinDepth, INT32_MAX);
     const Fix depth = static_cast<Fix>(depth64);
 
     const int lineHeight = (m_Height << kFixShift) / depth;
     column.depth = depth;
     column.top = static_cast<int16_t>(m_Horizon - lineHeight / 2);
     column.bottom = static_cast<int16_t>(column.top + lineHeight);
-    if (lineHeight > 30000)
+    if (lineHeight > kMaxLineHeight)
     {
-        column.top = -15000;
-        column.bottom = 15000;
+        column.top = -kMaxLineHeight / 2;
+        column.bottom = kMaxLineHeight / 2;
     }
 
     // Which wall: most the first, the others less and less often, the same
@@ -600,10 +640,13 @@ DUNGEON_HOT void Raycaster::CastColumn(const DungeonMap& map, int x, Fix posX, F
     if (m_WallCount > 0)
     {
         // Out of 100: where each further kind starts, by how many there are.
-        static constexpr int kStarts[kMaxWallKinds + 1][kMaxWallKinds] = {
-            { 100, 100, 100, 100 }, { 100, 100, 100, 100 }, { 85, 100, 100, 100 },
-            { 72, 90, 100, 100 },   { 66, 84, 95, 100 },
-        };
+        static constexpr std::array<std::array<int, kMaxWallKinds>, kMaxWallKinds + 1> kStarts = { {
+            { 100, 100, 100, 100 },
+            { 100, 100, 100, 100 },
+            { 85, 100, 100, 100 },
+            { 72, 90, 100, 100 },
+            { 66, 84, 95, 100 },
+        } };
         const auto kindAt = [&](int tx, int ty)
         {
             const int roll = static_cast<int>(TileHash(tx, ty) % 100);
@@ -621,8 +664,8 @@ DUNGEON_HOT void Raycaster::CastColumn(const DungeonMap& map, int x, Fix posX, F
             // another: of neighbours that would both have one, only the one
             // with the higher roll keeps it.
             const uint32_t mine = TileHash(mapX, mapY);
-            constexpr int kNx[4] = { 1, -1, 0, 0 };
-            constexpr int kNy[4] = { 0, 0, 1, -1 };
+            static constexpr std::array<int, 4> kNx = { 1, -1, 0, 0 };
+            static constexpr std::array<int, 4> kNy = { 0, 0, 1, -1 };
             for (int n = 0; n < 4 && kind > 0; ++n)
             {
                 const int tx = mapX + kNx[n];
@@ -685,9 +728,7 @@ DUNGEON_HOT void Raycaster::CastColumn(const DungeonMap& map, int x, Fix posX, F
 
     // Walls across the view's y axis a shade darker, so corners read; near
     // a torch, brighter.
-    // Steps of shade are counted in eighths of the way to dark, whatever
-    // number of levels the texture has.
-    const int coarse = texture->levels >= 8 ? texture->levels / 8 : 1;
+    const int coarse = LevelsPerEighth(texture->levels);
     int shade = Shade16(depth, texture->levels) + side * 16 * coarse;
     // What stands in shadow is never lit brighter than two thirds of its shadow: a
     // lantern there is a dim pool, not daylight.
@@ -707,25 +748,21 @@ DUNGEON_HOT void Raycaster::CastColumn(const DungeonMap& map, int x, Fix posX, F
     if (m_LightCount > 0)
     {
         shade -= LightBoost(posX + Mul(rayX, depth), posY + Mul(rayY, depth)) * coarse;
-        shade = shade < least ? least : shade;
+        shade = std::max(shade, least);
     }
-    if (shade > (texture->levels - 1) * 16)
-    {
-        shade = (texture->levels - 1) * 16;
-    }
+    shade = std::min(shade, (texture->levels - 1) * 16);
     const int level = shade >> 4;
     column.texSize = static_cast<uint8_t>(size);
     column.texColumn = texture->index + texX;
     column.palette = texture->Palette(level);
     column.darker = texture->Palette(level + 1 < texture->levels ? level + 1 : level);
     column.dither = static_cast<uint8_t>(shade & 15);
-    column.reflected =
-        texture->Palette(level + 2 * coarse < texture->levels ? level + 2 * coarse : texture->levels - 1);
+    column.reflected = texture->Palette(std::min(level + 2 * coarse, texture->levels - 1));
     column.texStep = lineHeight > 0 ? (size << kFixShift) / lineHeight : 0;
     column.texStart = 0;
-    if (up && up->index && lineHeight > 0 && lineHeight <= 30000)
+    if (up && up->index && lineHeight > 0 && lineHeight <= kMaxLineHeight)
     {
-        const int upLevel = level < up->levels ? level : up->levels - 1;
+        const int upLevel = std::min(level, up->levels - 1);
         column.upSize = static_cast<uint8_t>(up->size);
         column.upColumn = up->index + texX * up->size / size;
         column.upPalette = up->Palette(upLevel);
@@ -734,18 +771,22 @@ DUNGEON_HOT void Raycaster::CastColumn(const DungeonMap& map, int x, Fix posX, F
     }
 }
 
-const uint16_t kFlashPalette[256] = {
-#define DUNGEON_FLASH_16                                                                                               \
-    0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF,    \
-        0xFFFF, 0xFFFF
-    kTransparent,     0xFFFF,           0xFFFF,           0xFFFF,           0xFFFF,           0xFFFF,
-    0xFFFF,           0xFFFF,           0xFFFF,           0xFFFF,           0xFFFF,           0xFFFF,
-    0xFFFF,           0xFFFF,           0xFFFF,           0xFFFF,           DUNGEON_FLASH_16, DUNGEON_FLASH_16,
-    DUNGEON_FLASH_16, DUNGEON_FLASH_16, DUNGEON_FLASH_16, DUNGEON_FLASH_16, DUNGEON_FLASH_16, DUNGEON_FLASH_16,
-    DUNGEON_FLASH_16, DUNGEON_FLASH_16, DUNGEON_FLASH_16, DUNGEON_FLASH_16, DUNGEON_FLASH_16, DUNGEON_FLASH_16,
-    DUNGEON_FLASH_16,
-#undef DUNGEON_FLASH_16
-};
+namespace
+{
+
+constexpr std::array<uint16_t, 256> MakeFlashPalette()
+{
+    std::array<uint16_t, 256> colours = {};
+    colours.fill(0xFFFF);
+    colours[0] = kTransparent;
+    return colours;
+}
+
+constexpr std::array<uint16_t, 256> kFlashColours = MakeFlashPalette();
+
+}
+
+const uint16_t* const kFlashPalette = kFlashColours.data();
 
 bool Raycaster::Project(Fix x, Fix y, Fix height, int& screenX, int& screenY, Fix& depth) const
 {
@@ -834,70 +875,69 @@ void Raycaster::PlaceBillboards(const DungeonMap& map, const Billboard* billboar
 DUNGEON_HOT void Raycaster::PlaceOne(const Billboard& b, Fix bx, Fix by, uint8_t through, Fix posX, Fix posY, Fix dirX,
                                      Fix dirY, Fix planeX, Fix planeY, int64_t invDet)
 {
+    const Fix sx = bx - posX;
+    const Fix sy = by - posY;
+    const Fix across = static_cast<Fix>((invDet * (Mul(dirY, sx) - Mul(dirX, sy))) >> kFixShift);
+    const Fix depth = static_cast<Fix>((invDet * (Mul(-planeY, sx) + Mul(planeX, sy))) >> kFixShift);
+    if (depth < kFixOne / 8)
     {
-        const Fix sx = bx - posX;
-        const Fix sy = by - posY;
-        const Fix across = static_cast<Fix>((invDet * (Mul(dirY, sx) - Mul(dirX, sy))) >> kFixShift);
-        const Fix depth = static_cast<Fix>((invDet * (Mul(-planeY, sx) + Mul(planeX, sy))) >> kFixShift);
-        if (depth < kFixOne / 8)
-        {
-            return;  // behind the viewer, or too close to draw
-        }
-        const int centreX = m_Width / 2 + static_cast<int>((static_cast<int64_t>(m_Width / 2) * across) / depth);
-        const int floorHeight = static_cast<int>((static_cast<int64_t>(m_Height) << kFixShift) / depth);
-        const int height = static_cast<int>((static_cast<int64_t>(floorHeight) * b.scale) >> kFixShift);
-        if (height <= 0 || centreX + height < 0 || centreX - height > m_Width)
-        {
-            return;
-        }
-        Placed p;
-        p.height = static_cast<int16_t>(height > 4000 ? 4000 : height);
-        const int width =
-            static_cast<int>((static_cast<int64_t>(height > 4000 ? 4000 : height) * b.squash) >> kFixShift);
-        p.width = static_cast<int16_t>(width > 4000 ? 4000 : (width > 0 ? width : 1));
-        p.left = static_cast<int16_t>(centreX - p.width / 2);
-        // Standing on the floor: its bottom on the floor line where its base
-        // is (nearer than its middle by its foot), raised by its lift.
-        const Fix baseDepth = depth - b.foot > kFixOne / 8 ? depth - b.foot : kFixOne / 8;
-        const int baseHeight = static_cast<int>((static_cast<int64_t>(m_Height) << kFixShift) / baseDepth);
-        const int lift = static_cast<int>((static_cast<int64_t>(p.height) * b.lift) >> kFixShift);
-        p.top = static_cast<int16_t>(m_Horizon + baseHeight / 2 - p.height - lift);
-        p.depth = depth;
-        const Texture& texture = *b.texture;
-        p.texSize = static_cast<uint8_t>(texture.size);
-        p.texStep = static_cast<Fix>((static_cast<int64_t>(texture.size) << kFixShift) / p.height);
-        if (b.breath != 0 && p.height >= 16)
-        {
-            // Breathed out: the rows above its middle come down one, over
-            // the row that goes.
-            p.cut = static_cast<int16_t>(p.height * 11 / 20);
-            p.top = static_cast<int16_t>(p.top + 1);
-            p.height = static_cast<int16_t>(p.height - 1);
-        }
-        p.texStepX = static_cast<Fix>((static_cast<int64_t>(texture.size) << kFixShift) / p.width);
-        const int coarse = texture.levels >= 8 ? texture.levels / 8 : 1;
-        int level = ShadeLevel(depth, texture.levels) +
-                    (b.shadeBias - (m_LightCount > 0 ? (LightBoost(bx, by) + 8) / 16 : 0)) * coarse;
-        if (m_Gloom && DungeonMap::InBounds(bx >> kFixShift, by >> kFixShift) && !b.palette)
-        {
-            const int gloom = m_Gloom[(by >> kFixShift) * kMapWidth + (bx >> kFixShift)] * coarse;
-            level += gloom;
-            level = level < gloom * 2 / 3 ? gloom * 2 / 3 : level;
-        }
-        level = level < 0 ? 0 : (level > texture.levels - 1 ? texture.levels - 1 : level);
-        p.index = texture.index;
-        p.palette = b.palette ? b.palette : texture.Palette(level);
-        p.through = through;
-
-        // Kept far to near: nearer ones draw over farther ones.
-        int at = m_PlacedCount++;
-        while (at > 0 && m_Placed[at - 1].depth < depth)
-        {
-            m_Placed[at] = m_Placed[at - 1];
-            --at;
-        }
-        m_Placed[at] = p;
+        // behind the viewer, or too close to draw
+        return;
     }
+    const int centreX = m_Width / 2 + static_cast<int>((static_cast<int64_t>(m_Width / 2) * across) / depth);
+    const int floorHeight = static_cast<int>((static_cast<int64_t>(m_Height) << kFixShift) / depth);
+    const int height = static_cast<int>((static_cast<int64_t>(floorHeight) * b.scale) >> kFixShift);
+    if (height <= 0 || centreX + height < 0 || centreX - height > m_Width)
+    {
+        return;
+    }
+    Placed p;
+    p.height = static_cast<int16_t>(std::min(height, kMaxSpriteSize));
+    const int width =
+        static_cast<int>((static_cast<int64_t>(std::min(height, kMaxSpriteSize)) * b.squash) >> kFixShift);
+    p.width = static_cast<int16_t>(std::clamp(width, 1, kMaxSpriteSize));
+    p.left = static_cast<int16_t>(centreX - p.width / 2);
+    // Standing on the floor: its bottom on the floor line where its base
+    // is (nearer than its middle by its foot), raised by its lift.
+    const Fix baseDepth = std::max<Fix>(depth - b.foot, kFixOne / 8);
+    const int baseHeight = static_cast<int>((static_cast<int64_t>(m_Height) << kFixShift) / baseDepth);
+    const int lift = static_cast<int>((static_cast<int64_t>(p.height) * b.lift) >> kFixShift);
+    p.top = static_cast<int16_t>(m_Horizon + baseHeight / 2 - p.height - lift);
+    p.depth = depth;
+    const Texture& texture = *b.texture;
+    p.texSize = static_cast<uint8_t>(texture.size);
+    p.texStep = static_cast<Fix>((static_cast<int64_t>(texture.size) << kFixShift) / p.height);
+    if (b.breath != 0 && p.height >= 16)
+    {
+        // Breathed out: the rows above its middle come down one, over
+        // the row that goes.
+        p.cut = static_cast<int16_t>(p.height * 11 / 20);
+        p.top = static_cast<int16_t>(p.top + 1);
+        p.height = static_cast<int16_t>(p.height - 1);
+    }
+    p.texStepX = static_cast<Fix>((static_cast<int64_t>(texture.size) << kFixShift) / p.width);
+    const int coarse = LevelsPerEighth(texture.levels);
+    int level = ShadeLevel(depth, texture.levels) +
+                (b.shadeBias - (m_LightCount > 0 ? (LightBoost(bx, by) + 8) / 16 : 0)) * coarse;
+    if (m_Gloom && DungeonMap::InBounds(bx >> kFixShift, by >> kFixShift) && !b.palette)
+    {
+        const int gloom = m_Gloom[(by >> kFixShift) * kMapWidth + (bx >> kFixShift)] * coarse;
+        level += gloom;
+        level = std::max(level, gloom * 2 / 3);
+    }
+    level = std::clamp(level, 0, texture.levels - 1);
+    p.index = texture.index;
+    p.palette = b.palette ? b.palette : texture.Palette(level);
+    p.through = through;
+
+    // Kept far to near: nearer ones draw over farther ones.
+    int at = m_PlacedCount++;
+    while (at > 0 && m_Placed[at - 1].depth < depth)
+    {
+        m_Placed[at] = m_Placed[at - 1];
+        --at;
+    }
+    m_Placed[at] = p;
 }
 
 DUNGEON_HOT uint16_t Raycaster::PitColour(Fix fx, Fix fy, int level) const
@@ -906,10 +946,14 @@ DUNGEON_HOT uint16_t Raycaster::PitColour(Fix fx, Fix fy, int level) const
     // into the hole: four steps going down toward the south, each a quarter
     // of the hole long, the hole's sides round them. Worked out in 1/256ths
     // of a tile (and of a wall's height), which is finer than a pixel of it.
-    constexpr int kRim = 32;  // the frame round the hole
+    // the frame round the hole
+    constexpr int kRim = 32;
     constexpr int kWide = 256 - 2 * kRim;
     constexpr int kSteps = 4;
-    constexpr int kDeep = 236;  // the last step: nearly a wall's height down
+    // the last step: nearly a wall's height down
+    constexpr int kDeep = 236;
+    // the depth of a side or an edge the ray never reaches
+    constexpr int kNever = 0x7FFFFFFF;
     const Texture& stone = *m_Floor;
     const int size = stone.size;
     const int levels = stone.levels;
@@ -920,21 +964,24 @@ DUNGEON_HOT uint16_t Raycaster::PitColour(Fix fx, Fix fy, int level) const
     const int ax = (fx - m_ViewX) >> 7;
     const int ay = (fy - m_ViewY) >> 7;
     // The depth at which it would leave by a side, if it gets that far.
-    const int sideAt = ax > 0 ? ((kWide - u0) << 8) / ax : (ax < 0 ? (u0 << 8) / -ax : 0x7FFFFFFF);
-    const int perV = ay != 0 ? (1 << 16) / (ay > 0 ? ay : -ay) : 0;  // depth for each 1/256 of v
-    int step = v0 * kSteps / kWide;
-    step = step < 0 ? 0 : (step > kSteps - 1 ? kSteps - 1 : step);
-    int depth = 0;  // where the ray stops
-    int u = 0;      // and what of the stone shows there
+    const int sideAt = ax > 0 ? ((kWide - u0) << 8) / ax : (ax < 0 ? (u0 << 8) / -ax : kNever);
+    // depth for each 1/256 of v
+    const int perV = ay != 0 ? (1 << 16) / std::abs(ay) : 0;
+    int step = std::clamp(v0 * kSteps / kWide, 0, kSteps - 1);
+    // where the ray stops
+    int depth = 0;
+    // and what of the stone shows there
+    int u = 0;
     int v = 0;
-    int darker = 0;  // a side or a riser: a shade down from a tread
+    // a side or a riser: a shade down from a tread
+    int darker = 0;
     for (int tries = 0; tries <= kSteps; ++tries)
     {
         const int tread = (step + 1) * kDeep / kSteps;
         // Where it leaves this step's part of the hole, toward the next
         // (deeper) step or back toward the last.
         const int edge = ay > 0 ? (step + 1) * kWide / kSteps : step * kWide / kSteps;
-        const int edgeAt = ay != 0 ? ((ay > 0 ? edge - v0 : v0 - edge) * perV) >> 8 : 0x7FFFFFFF;
+        const int edgeAt = ay != 0 ? ((ay > 0 ? edge - v0 : v0 - edge) * perV) >> 8 : kNever;
         if (tread <= sideAt && tread <= edgeAt)
         {
             // Down onto the tread: its front edge a shade lighter.
@@ -971,9 +1018,8 @@ DUNGEON_HOT uint16_t Raycaster::PitColour(Fix fx, Fix fy, int level) const
         step += ay > 0 ? 1 : -1;
     }
     // Darker the deeper: black a little below the last step.
-    const int coarse = levels >= 8 ? levels / 8 : 1;
-    int shade = level + depth * levels / 420 + darker * coarse;
-    shade = shade < 0 ? 0 : (shade > levels - 1 ? levels - 1 : shade);
+    const int coarse = LevelsPerEighth(levels);
+    const int shade = std::clamp(level + depth * levels / 420 + darker * coarse, 0, levels - 1);
     const int tu = ((u * size) >> 8) & (size - 1);
     const int tv = ((v * size) >> 8) & (size - 1);
     return stone.palette[shade * stone.colours + stone.index[tv * size + tu]];
@@ -984,7 +1030,8 @@ DUNGEON_HOT void Raycaster::RenderRows(uint16_t* dst, int strideBytes, int first
 {
     if (!m_Columns)
     {
-        return;  // no storage yet
+        // no storage yet
+        return;
     }
     if (m_Pixel == 1)
     {
@@ -994,17 +1041,16 @@ DUNGEON_HOT void Raycaster::RenderRows(uint16_t* dst, int strideBytes, int first
     // Doubled pixels: the view's own rows into the scratch, a few at a time,
     // then each written twice across and twice down.
     const int stride = strideBytes / 2;
-    const int left = columnFrom > 0 ? columnFrom : 0;
+    const int left = std::max(columnFrom, 0);
     const int right = columnTo < 0 || columnTo > m_Width * 2 ? m_Width * 2 : columnTo;
-    const int end = firstRow + rowCount < m_Height * 2 ? firstRow + rowCount : m_Height * 2;
-    int row = firstRow > 0 ? firstRow : 0;
+    const int end = std::min(firstRow + rowCount, m_Height * 2);
+    int row = std::max(firstRow, 0);
     while (row < end && left < right)
     {
         const int ownFirst = row / 2;
-        int ownCount = (end + 1) / 2 - ownFirst;
-        ownCount = ownCount < kScratchRows ? ownCount : kScratchRows;
+        const int ownCount = std::min((end + 1) / 2 - ownFirst, kScratchRows);
         RenderOwnRows(m_Scratch, m_Width * 2, ownFirst, ownCount, left / 2, (right + 1) / 2);
-        const int chunkEnd = (ownFirst + ownCount) * 2 < end ? (ownFirst + ownCount) * 2 : end;
+        const int chunkEnd = std::min((ownFirst + ownCount) * 2, end);
         for (; row < chunkEnd; ++row)
         {
             const uint16_t* in = m_Scratch + (row / 2 - ownFirst) * m_Width;
@@ -1033,11 +1079,11 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
                                           int columnTo) const
 {
     const int stride = strideBytes / 2;
-    const int left = columnFrom > 0 ? columnFrom : 0;
+    const int left = std::max(columnFrom, 0);
     const int right = columnTo < 0 || columnTo > m_Width ? m_Width : columnTo;
     // The floor's marks and second floor, where they match the first floor's
     // size and colours (they share its rows' shade).
-    const Texture* lookTexture[kFloorLooks] = {};
+    std::array<const Texture*, kFloorLooks> lookTexture = {};
     for (int i = 1; i < kFloorLooks; ++i)
     {
         const Texture* look = m_Looks[i];
@@ -1054,19 +1100,19 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
     // The walls first, column by column: each column's slice of its wall,
     // straight down, with nothing to look up again per pixel.
     const uint64_t wallsFrom = m_Clock ? m_Clock() : 0;
-    const int rowsFrom = firstRow > 0 ? firstRow : 0;
-    const int rowsTo = firstRow + rowCount < m_Height ? firstRow + rowCount : m_Height;
+    const int rowsFrom = std::max(firstRow, 0);
+    const int rowsTo = std::min(firstRow + rowCount, m_Height);
     for (int x = left; x < right; ++x)
     {
         const Column& c = m_Columns[x];
-        const int from = c.top > rowsFrom ? c.top : rowsFrom;
-        const int to = c.bottom < rowsTo ? c.bottom : rowsTo;
+        const int from = std::max<int>(c.top, rowsFrom);
+        const int to = std::min<int>(c.bottom, rowsTo);
         if (!c.texColumn || from >= to)
         {
             continue;
         }
         const uint8_t* texColumn = c.texColumn;
-        const uint16_t* palettes[4];
+        std::array<const uint16_t*, 4> palettes;
         for (int r = 0; r < 4; ++r)
         {
             palettes[r] = kDither[r][x & 3] < c.dither ? c.darker : c.palette;
@@ -1078,7 +1124,7 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
         for (int row = from; row < to; ++row)
         {
             const int texel = v >> kFixShift;
-            *out = palettes[row & 3][texColumn[(texel < size ? texel : size - 1) * size]];
+            *out = palettes[row & 3][texColumn[std::min(texel, size - 1) * size]];
             out += stride;
             v += step;
         }
@@ -1127,7 +1173,7 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
         const int rowLevel = surface && surface->colours > 0 ? fr.paletteOffset / surface->colours : 0;
         const uint8_t* texIndex = nullptr;
         // The row's shade and the next: which of the two each column takes.
-        const uint16_t* texPalettes[2] = {};
+        std::array<const uint16_t*, 2> texPalettes = {};
         unsigned darkerColumns = 0;
         for (int k = 0; k < 4; ++k)
         {
@@ -1137,8 +1183,8 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
         // radii (in 1/256 tiles), and the palettes one, two and three
         // levels darker.
         const Shadow* shadow = nullptr;
-        int32_t ring2[3] = {};
-        const uint16_t* shaded[3] = {};
+        std::array<int32_t, 3> ring2 = {};
+        std::array<const uint16_t*, 3> shaded = {};
         // A light over the tile: where it is, and the tile's palettes to pick
         // a brighter shade from, by how near each pixel is.
         bool lit = false;
@@ -1148,14 +1194,16 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
         int tileColours = 0;
         int rowShade = 0;
         int least = 0;
-        int darkest = 0;  // the tile's last shade: past it is another texture's memory
+        // the tile's last shade: past it is another texture's memory
+        int darkest = 0;
         int coarse = 1;
         for (int x = left; x < right; ++x, fx += fr.stepX, fy += fr.stepY)
         {
             const Column& c = m_Columns[x];
             if (row >= c.top && row < c.bottom && c.texColumn)
             {
-                continue;  // a wall, already drawn
+                // a wall, already drawn
+                continue;
             }
             if (!fr.valid)
             {
@@ -1208,8 +1256,8 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
                 if (m_Gloom && inMap && m_Gloom[cell] != 0 && fr.isFloor)
                 {
                     const int most = (texture->levels - 1) * texture->colours;
-                    offset += m_Gloom[cell] * (texture->levels >= 8 ? texture->levels / 8 : 1) * texture->colours;
-                    offset = offset < most ? offset : most;
+                    offset += m_Gloom[cell] * LevelsPerEighth(texture->levels) * texture->colours;
+                    offset = std::min(offset, most);
                 }
                 texPalettes[0] = texture->palette + offset;
                 texPalettes[1] = offset + texture->colours < texture->levels * texture->colours
@@ -1226,22 +1274,22 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
                     rowShade = offset / texture->colours * 16 + fr.dither;
                     least = (offset - fr.paletteOffset) / texture->colours * 32 / 3;
                     darkest = (texture->levels - 1) * 16;
-                    coarse = texture->levels >= 8 ? texture->levels / 8 : 1;
+                    coarse = LevelsPerEighth(texture->levels);
                 }
                 shadow = nullptr;
                 if (inMap && fr.isFloor && m_ShadowCell[cell] != 0)
                 {
                     shadow = &m_ShadowInput[m_ShadowCell[cell] - 1];
                     const int32_t r = shadow->radius >> 8;
-                    ring2[0] = r * r * 36 / 100;  // the darkest middle
+                    // the darkest middle
+                    ring2[0] = r * r * 36 / 100;
                     ring2[1] = r * r * 66 / 100;
                     ring2[2] = r * r;
                     const int level = fr.paletteOffset / texture->colours;
                     for (int k = 0; k < 3; ++k)
                     {
-                        const int coarse = texture->levels >= 8 ? texture->levels / 8 : 1;
-                        const int down = level + (4 - k) * coarse;
-                        const int darker = down < texture->levels ? down : texture->levels - 1;
+                        const int down = level + (4 - k) * LevelsPerEighth(texture->levels);
+                        const int darker = std::min(down, texture->levels - 1);
                         shaded[k] = texture->palette + darker * texture->colours;
                     }
                 }
@@ -1282,9 +1330,7 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
             }
             if (turn & 4)
             {
-                const int t = u;
-                u = w;
-                w = t;
+                std::swap(u, w);
             }
             const uint8_t index = texIndex[(w << sizeShift) + u];
             if (shadow)
@@ -1308,9 +1354,8 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
                     // Brighter the nearer, in sixteenths of a shade, the part
                     // left over mixed by the pattern.
                     int boost = (((m_LightR2 - d2) >> 4) * m_LightScale) >> 16;
-                    boost = boost > kLightMost ? kLightMost : boost;
-                    int shade = rowShade - boost * coarse;
-                    shade = shade < least ? least : (shade > darkest ? darkest : shade);
+                    boost = std::min(boost, kLightMost);
+                    const int shade = std::clamp(rowShade - boost * coarse, least, darkest);
                     const int level = (shade >> 4) + (kDither[row & 3][x & 3] < (shade & 15) ? 1 : 0);
                     out[x] = tilePalette[level * tileColours + index];
                     continue;
@@ -1325,14 +1370,14 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
     for (int x = left; x < right && m_WallTopCount > 0; ++x)
     {
         const Column& c = m_Columns[x];
-        const int from = c.upFrom > rowsFrom ? c.upFrom : rowsFrom;
-        const int to = c.top < rowsTo ? c.top : rowsTo;
+        const int from = std::max<int>(c.upFrom, rowsFrom);
+        const int to = std::min<int>(c.top, rowsTo);
         if (!c.upColumn || from >= to)
         {
             continue;
         }
         const uint8_t* upColumn = c.upColumn;
-        const uint16_t* palettes[4];
+        std::array<const uint16_t*, 4> palettes;
         for (int r = 0; r < 4; ++r)
         {
             palettes[r] = kDither[r][x & 3] < c.dither ? c.upDarker : c.upPalette;
@@ -1345,7 +1390,7 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
         for (int row = from; row < to; ++row)
         {
             const int texel = v >> kFixShift;
-            const uint8_t index = upColumn[(texel < size ? texel : size - 1) * size];
+            const uint8_t index = upColumn[std::min(texel, size - 1) * size];
             if (index != 0)
             {
                 *out = palettes[row & 3][index];
@@ -1368,7 +1413,7 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
         const Texture& cloth = *m_Canopy;
         const int shift = kFixShift - fr.sizeShift;
         const int mask = (1 << fr.sizeShift) - 1;
-        const int coarse = cloth.levels >= 8 ? cloth.levels / 8 : 1;
+        const int coarse = LevelsPerEighth(cloth.levels);
         const int rowLevel = fr.paletteOffset / cloth.colours;
         uint16_t* out = dst + i * stride;
         Fix fx = fr.startX + fr.stepX * left;
@@ -1389,7 +1434,7 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
                 continue;
             }
             int level = rowLevel + gloom * coarse / 2;
-            level = level < cloth.levels - 1 ? level : cloth.levels - 1;
+            level = std::min(level, cloth.levels - 1);
             const int u = (fx >> shift) & mask;
             const int w = (fy >> shift) & mask;
             out[x] = cloth.palette[level * cloth.colours + cloth.index[(w << fr.sizeShift) + u]];
@@ -1416,10 +1461,10 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
             // under the texture size in 16.16.
             const int within = row - p.top < p.cut ? row - p.top : row - p.top + 1;
             int v = static_cast<int>((static_cast<uint32_t>(within) * static_cast<uint32_t>(p.texStep)) >> kFixShift);
-            v = v < p.texSize ? v : p.texSize - 1;
+            v = std::min(v, p.texSize - 1);
             const uint8_t* texRow = p.index + v * p.texSize;
-            const int from = p.left < left ? left : p.left;
-            const int to = p.left + p.width > right ? right : p.left + p.width;
+            const int from = std::max<int>(p.left, left);
+            const int to = std::min(p.left + p.width, right);
             const int lastTexel = p.texSize - 1;
             uint32_t u16 = static_cast<uint32_t>(from - p.left) * static_cast<uint32_t>(p.texStepX);
             for (int x = from; x < to; ++x, u16 += static_cast<uint32_t>(p.texStepX))
@@ -1428,10 +1473,11 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
                 if (p.depth >= c.depth ||
                     (p.through == 0 ? p.depth >= c.portalDepth : (c.portal != p.through || p.depth <= c.portalDepth)))
                 {
-                    continue;  // behind the wall, or on the wrong side of a door, in this column
+                    // behind the wall, or on the wrong side of a door, in this column
+                    continue;
                 }
                 int u = static_cast<int>(u16 >> kFixShift);
-                u = u < lastTexel ? u : lastTexel;
+                u = std::min(u, lastTexel);
                 const uint16_t pixel = p.palette[texRow[u]];
                 if (pixel != kTransparent)
                 {
@@ -1453,8 +1499,8 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
             {
                 const uint8_t* texRow = o.texture->index + v * size;
                 const uint16_t* palette = o.texture->palette;
-                const int from = o.x > left ? o.x : left;
-                const int to = o.x + size * o.scale < right ? o.x + size * o.scale : right;
+                const int from = std::max(o.x, left);
+                const int to = std::min(o.x + size * o.scale, right);
                 // Each texel `scale` pixels across: count them off instead of
                 // dividing for every pixel.
                 int u = (from - o.x) / o.scale;
@@ -1484,4 +1530,4 @@ DUNGEON_HOT void Raycaster::RenderOwnRows(uint16_t* dst, int strideBytes, int fi
     }
 }
 
-}  // namespace Dungeon
+}

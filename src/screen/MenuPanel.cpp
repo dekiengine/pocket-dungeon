@@ -1,11 +1,11 @@
-#include "MenuPanel.h"
+#include "screen/MenuPanel.h"
 
-#include "Paper.h"
+#include "render/Icon.h"
+#include "render/SmoothText.h"
+#include "screen/Paper.h"
 
-#include "../render/SmoothText.h"
-
-#include <cstdio>
-#include <cstring>
+#include <algorithm>
+#include <cstddef>
 
 namespace Dungeon
 {
@@ -28,9 +28,29 @@ constexpr int kLineHeight = 22;
 
 constexpr int kPad = 14;
 
-}  // namespace
+struct KeyHelp
+{
+    const char* key;
+    const char* does;
+};
 
-void MenuPanel::AddText(int x, int y, uint16_t colour, const char* text, bool bold)
+constexpr std::array<KeyHelp, 6> kKeys = { {
+    { "Arrows", "Walk and turn" },
+    { "Q  C", "Step aside" },
+    { "E  Enter", "Use, talk, fight" },
+    { "Space", "Wait a turn" },
+    { "M", "Menu: bag, magic, keys" },
+    { "Esc", "Close" },
+} };
+
+char Capital(char c)
+{
+    return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+}
+
+}
+
+void MenuPanel::AddText(int x, int y, uint16_t colour, std::string_view text, bool bold)
 {
     if (m_TextCount >= kMaxTexts)
     {
@@ -41,7 +61,19 @@ void MenuPanel::AddText(int x, int y, uint16_t colour, const char* text, bool bo
     t.y = y;
     t.colour = colour;
     t.bold = bold;
-    std::snprintf(t.text, sizeof(t.text), "%s", text);
+    t.text.Assign(text);
+}
+
+void MenuPanel::AddIcon(const Texture* texture, int x, int y)
+{
+    if (m_IconCount >= kMaxIcons)
+    {
+        return;
+    }
+    Icon& icon = m_Icons[m_IconCount++];
+    icon.texture = texture;
+    icon.x = x;
+    icon.y = y;
 }
 
 void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, int viewWidth, int viewHeight,
@@ -62,9 +94,6 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
     {
         return;
     }
-    const auto& small = SmoothFont::kSmall;
-    char line[32];
-    char have[40] = {};  // a help line made here, until it is added
     m_X = 14;
     m_Y = 12;
     m_W = viewWidth - 28;
@@ -79,7 +108,7 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
         m_PaperHand = false;
         m_PaperTitle = book ? book->title : nullptr;
         m_PaperText = book ? book->text : "";
-        m_PaperFooter[0] = 0;
+        m_PaperFooter.Clear();
         return;
     }
 
@@ -90,107 +119,127 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
         m_PaperHand = true;
         m_PaperTitle = nullptr;
         m_PaperText = CrawlerGame::PageText(game.GetPageShown());
-        std::snprintf(m_PaperFooter, sizeof(m_PaperFooter), "- %d -", game.GetPageShown());
+        m_PaperFooter.Compose("- ", game.GetPageShown(), " -");
         return;
     }
 
     if (menu == Menu::Controls)
     {
-        // The keys, once: what each does.
-        constexpr const char* kKeys[][2] = {
-            { "Arrows", "Walk and turn" }, { "Q  C", "Step aside" },          { "E  Enter", "Use, talk, fight" },
-            { "Space", "Wait a turn" },    { "M", "Menu: bag, magic, keys" }, { "Esc", "Close" },
-        };
-        constexpr int kRows = static_cast<int>(sizeof(kKeys) / sizeof(kKeys[0]));
-        m_H = 40 + kRows * 20 + 34;
-        AddText(left, m_Y + 10, kAccent, "CONTROLS", true);
-        m_DividerY = m_Y + 32;
-        for (int i = 0; i < kRows; ++i)
-        {
-            AddText(left, m_Y + 42 + i * 20, kAccent, kKeys[i][0], true);
-            AddText(left + 92, m_Y + 42 + i * 20, kText, kKeys[i][1]);
-        }
-        AddText(left, m_Y + m_H - 24, kDim, "Any key to start");
-        return;
+        BuildControls(left);
     }
-
-    if (menu == Menu::Thing)
+    else if (menu == Menu::Thing)
     {
-        // A thing standing about: its name, what can be done with it (or
-        // leave it), and what the hero knows of the chosen one. Kept short
-        // and at the top, so the thing shows under it.
-        const int count = game.GetMenuCount();
-        m_Y = 6;
-        m_H = 38 + (count + 1) * kLineHeight + 28;
-        char title[32];
-        std::snprintf(title, sizeof(title), "%s", game.GetThingName());
-        for (char* c = title; *c != 0; ++c)
-        {
-            *c = *c >= 'a' && *c <= 'z' ? static_cast<char>(*c - 'a' + 'A') : *c;
-        }
-        AddText(left, m_Y + 9, kAccent, title, true);
-        m_DividerY = m_Y + 30;
-        const int cursor = game.GetMenuCursor();
-        for (int i = 0; i <= count; ++i)
-        {
-            const int y = m_Y + 38 + i * kLineHeight;
-            const bool chosen = i == cursor;
-            if (chosen)
-            {
-                m_HighlightY = y - 3;
-            }
-            if (i == count)
-            {
-                AddText(left + 12, y + 1, chosen ? kText : kDim, "Leave it", chosen);
-                continue;
-            }
-            const MenuEntry& e = game.GetMenuEntry(i);
-            AddText(left + 12, y + 1, e.count > 0 ? kText : kDim, e.label, chosen);
-        }
-        AddText(left, m_Y + m_H - 23, kDim,
-                cursor < count ? game.DeedHint(game.GetMenuEntry(cursor)) : game.GetThingAbout());
-        return;
+        BuildThing(game, left);
     }
-
-    if (menu == Menu::Descend)
+    else if (menu == Menu::Descend)
     {
-        // Standing on a way down: go, or not yet. Short and at the top, so
-        // the hole shows under it.
-        const bool village = game.IsInVillage();
-        const int depth = game.GetDescendDepth();
-        m_Y = 6;
-        m_H = 38 + 2 * kLineHeight + 28;
-        AddText(left, m_Y + 9, kAccent, village ? (depth > 1 ? "THE MINE LIFT" : "THE OLD WELL") : "THE WAY DOWN",
-                true);
-        m_DividerY = m_Y + 30;
-        const int cursor = game.GetMenuCursor();
-        for (int i = 0; i < 2; ++i)
-        {
-            const int y = m_Y + 38 + i * kLineHeight;
-            const bool chosen = i == cursor;
-            if (chosen)
-            {
-                m_HighlightY = y - 3;
-            }
-            AddText(left + 12, y + 1, chosen || i == 0 ? kText : kDim, i == 0 ? game.GetMenuEntry(0).label : "Not yet",
-                    chosen);
-        }
-        char hint[40];
-        std::snprintf(hint, sizeof(hint), village ? "The dungeon. B%d." : "B%d. Deeper, darker, better loot.", depth);
-        AddText(left, m_Y + m_H - 23, kDim, cursor == 0 ? hint : "It will still be here.");
-        return;
+        BuildDescend(game, left);
     }
+    else
+    {
+        BuildList(game, textures, menu, left, right);
+    }
+}
 
+void MenuPanel::BuildControls(int left)
+{
+    // The keys, once: what each does.
+    constexpr int kRows = static_cast<int>(kKeys.size());
+    m_H = 40 + kRows * 20 + 34;
+    AddText(left, m_Y + 10, kAccent, "CONTROLS", true);
+    m_DividerY = m_Y + 32;
+    for (int i = 0; i < kRows; ++i)
+    {
+        AddText(left, m_Y + 42 + i * 20, kAccent, kKeys[i].key, true);
+        AddText(left + 92, m_Y + 42 + i * 20, kText, kKeys[i].does);
+    }
+    AddText(left, m_Y + m_H - 24, kDim, "Any key to start");
+}
+
+void MenuPanel::BuildThing(const CrawlerGame& game, int left)
+{
+    // A thing standing about: its name, what can be done with it (or
+    // leave it), and what the hero knows of the chosen one. Kept short
+    // and at the top, so the thing shows under it.
+    const int count = game.GetMenuCount();
+    m_Y = 6;
+    m_H = 38 + (count + 1) * kLineHeight + 28;
+    FixedString<32> title(game.GetThingName());
+    for (std::size_t i = 0; i < title.Length(); ++i)
+    {
+        title[i] = Capital(title[i]);
+    }
+    AddText(left, m_Y + 9, kAccent, title, true);
+    m_DividerY = m_Y + 30;
+    const int cursor = game.GetMenuCursor();
+    for (int i = 0; i <= count; ++i)
+    {
+        const int y = m_Y + 38 + i * kLineHeight;
+        const bool chosen = i == cursor;
+        if (chosen)
+        {
+            m_HighlightY = y - 3;
+        }
+        if (i == count)
+        {
+            AddText(left + 12, y + 1, chosen ? kText : kDim, "Leave it", chosen);
+            continue;
+        }
+        const MenuEntry& e = game.GetMenuEntry(i);
+        AddText(left + 12, y + 1, e.count > 0 ? kText : kDim, e.label, chosen);
+    }
+    AddText(left, m_Y + m_H - 23, kDim,
+            cursor < count ? game.DeedHint(game.GetMenuEntry(cursor)) : game.GetThingAbout());
+}
+
+void MenuPanel::BuildDescend(const CrawlerGame& game, int left)
+{
+    // Standing on a way down: go, or not yet. Short and at the top, so
+    // the hole shows under it.
+    const bool village = game.IsInVillage();
+    const int depth = game.GetDescendDepth();
+    m_Y = 6;
+    m_H = 38 + 2 * kLineHeight + 28;
+    AddText(left, m_Y + 9, kAccent, village ? (depth > 1 ? "THE MINE LIFT" : "THE OLD WELL") : "THE WAY DOWN", true);
+    m_DividerY = m_Y + 30;
+    const int cursor = game.GetMenuCursor();
+    for (int i = 0; i < 2; ++i)
+    {
+        const int y = m_Y + 38 + i * kLineHeight;
+        const bool chosen = i == cursor;
+        if (chosen)
+        {
+            m_HighlightY = y - 3;
+        }
+        AddText(left + 12, y + 1, chosen || i == 0 ? kText : kDim, i == 0 ? game.GetMenuEntry(0).label : "Not yet",
+                chosen);
+    }
+    FixedString<40> hint;
+    if (village)
+    {
+        hint.Compose("The dungeon. B", depth, ".");
+    }
+    else
+    {
+        hint.Compose("B", depth, ". Deeper, darker, better loot.");
+    }
+    AddText(left, m_Y + m_H - 23, kDim, cursor == 0 ? hint.View() : "It will still be here.");
+}
+
+void MenuPanel::BuildList(const CrawlerGame& game, const CrawlerTextures& textures, Menu menu, int left, int right)
+{
+    const auto& small = SmoothFont::kSmall;
+    FixedString<32> line;
+    // a help line made here, until it is added
+    FixedString<40> have;
     const int count = game.GetMenuCount();
     // The ending has no Close line: it must be chosen.
     const bool ending = menu == Menu::Ending;
     const int rows = ending ? count : count + 1;
     // A long bag shows a window of its lines, moving with the chosen one.
     constexpr int kVisible = 7;
-    const int shown = rows < kVisible ? rows : kVisible;
-    int first = game.GetMenuCursor() - kVisible / 2;
-    first = first > rows - shown ? rows - shown : first;
-    first = first < 0 ? 0 : first;
+    const int shown = std::min(rows, kVisible);
+    const int first = std::clamp(game.GetMenuCursor() - kVisible / 2, 0, rows - shown);
     m_H = 40 + shown * kLineHeight + 34;
     // The title, and the gold (or, for magic, the MP).
     const bool magic = menu == Menu::Magic;
@@ -207,17 +256,17 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
             true);
     if (magic)
     {
-        std::snprintf(line, sizeof(line), "%d / %d MP", game.GetMp(), game.GetMaxMp());
+        line.Compose(game.GetMp(), " / ", game.GetMaxMp(), " MP");
     }
     else if (ending || menu == Menu::Bag || menu == Menu::Main || menu == Menu::Keys || menu == Menu::Contracts ||
              menu == Menu::Notes)
     {
-        line[0] = 0;
+        line.Clear();
     }
     else
     {
         // The gold that pays: the run's below, the village's at home.
-        std::snprintf(line, sizeof(line), "%d G", menu == Menu::Fence ? game.GetLegend().bank : game.GetGold());
+        line.Compose(menu == Menu::Fence ? game.GetLegend().bank : game.GetGold(), " G");
     }
     AddText(right - SmoothText::Width(line, small), m_Y + 10, magic ? kMp : kAccent, line, true);
     m_DividerY = m_Y + 32;
@@ -242,23 +291,17 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
         if (e.label)
         {
             // A line that is not a thing: feeding Puddle, an ending.
-            if (m_IconCount < kMaxIcons)
-            {
-                Icon& icon = m_Icons[m_IconCount++];
-                icon.texture = e.spell >= 0 ? textures.spells[e.spell] : textures.items[static_cast<int>(e.item)];
-                icon.x = left + 2;
-                icon.y = y;
-            }
+            AddIcon(e.spell >= 0 ? textures.spells[e.spell] : textures.items[static_cast<int>(e.item)], left + 2, y);
             AddText(left + 26, y + 1, menu == Menu::Main && e.count == 0 ? kDim : kText, e.label, chosen);
             if (menu == Menu::Shop && e.item != ItemKind::Note)
             {
                 if (e.item == ItemKind::Snack)
                 {
-                    std::snprintf(line, sizeof(line), "%d / 3 fed", e.count);
+                    line.Compose(e.count, " / 3 fed");
                 }
                 else
                 {
-                    std::snprintf(line, sizeof(line), "+%d G", e.price);
+                    line.Compose('+', e.price, " G");
                 }
                 AddText(right - SmoothText::Width(line, small), y + 1, kAccent, line, true);
             }
@@ -267,26 +310,26 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
                 // How loud the sounds are now.
                 if (game.GetSoundVolume() > 0)
                 {
-                    std::snprintf(line, sizeof(line), "%d%%", game.GetSoundVolume());
+                    line.Compose(game.GetSoundVolume(), '%');
                 }
                 else
                 {
-                    std::snprintf(line, sizeof(line), "off");
+                    line.Assign("off");
                 }
                 AddText(right - SmoothText::Width(line, small), y + 1, kAccent, line, true);
             }
             else if (menu == Menu::Contracts)
             {
                 // Where it stands: to be asked about, open, done, paid.
-                constexpr const char* kStates[4] = { "?", "open", "return", "kept" };
-                const char* state = kStates[e.count & 3];
+                static constexpr std::array<std::string_view, 4> kStates = { "?", "open", "return", "kept" };
+                const std::string_view state = kStates[e.count & 3];
                 AddText(right - SmoothText::Width(state, small), y + 1, e.count == 2 ? kAccent : kDim, state,
                         e.count == 2);
             }
-            else if (menu == Menu::Keys && m_KeyNames && i < m_KeyCount)
+            else if (menu == Menu::Keys && i < static_cast<int>(m_KeyNames.size()))
             {
                 // The key it is on now, or that it waits for a new one.
-                const char* name = i == m_KeyWanted ? "press a key" : m_KeyNames[i];
+                const std::string_view name = i == m_KeyWanted ? std::string_view("press a key") : m_KeyNames[i].View();
                 AddText(right - SmoothText::Width(name, small), y + 1, kAccent, name, true);
             }
             continue;
@@ -294,42 +337,30 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
         if (magic)
         {
             const Spell spell = static_cast<Spell>(e.spell);
-            if (m_IconCount < kMaxIcons)
-            {
-                Icon& icon = m_Icons[m_IconCount++];
-                icon.texture = textures.spells[e.spell];
-                icon.x = left + 2;
-                icon.y = y;
-            }
+            AddIcon(textures.spells[e.spell], left + 2, y);
             const bool affordable = game.GetMp() >= e.price;
             AddText(left + 26, y + 1, affordable ? kText : kDim, CrawlerGame::SpellName(spell), chosen);
-            std::snprintf(line, sizeof(line), "%d MP", e.price);
+            line.Compose(e.price, " MP");
             AddText(right - SmoothText::Width(line, small), y + 1, affordable ? kMp : kDim, line, affordable);
             continue;
         }
-        if (m_IconCount < kMaxIcons)
-        {
-            Icon& icon = m_Icons[m_IconCount++];
-            icon.texture = textures.items[static_cast<int>(e.item)];
-            icon.x = left + 2;
-            icon.y = y;
-        }
+        AddIcon(textures.items[static_cast<int>(e.item)], left + 2, y);
         const bool available = menu == Menu::Bag || e.count > 0;
         AddText(left + 26, y + 1, available ? kText : kDim, CrawlerGame::ItemName(e.item), chosen);
         if (menu == Menu::Bag)
         {
-            std::snprintf(line, sizeof(line), "x%d", e.count);
+            line.Compose('x', e.count);
             AddText(right - SmoothText::Width(line, small), y + 1, kDim, line);
         }
         else
         {
             if (e.count > 0 || menu == Menu::Fence)
             {
-                std::snprintf(line, sizeof(line), "%d G", e.price);
+                line.Compose(e.price, " G");
             }
             else
             {
-                std::snprintf(line, sizeof(line), "sold");
+                line.Assign("sold");
             }
             AddText(right - SmoothText::Width(line, small), y + 1, e.count > 0 ? kAccent : kDim, line, e.count > 0);
         }
@@ -337,22 +368,25 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
 
     // What the chosen thing does.
     const int cursor = game.GetMenuCursor();
-    const char* help = cursor < count
-                           ? (magic ? CrawlerGame::SpellHelp(static_cast<Spell>(game.GetMenuEntry(cursor).spell))
-                                    : CrawlerGame::ItemHelp(game.GetMenuEntry(cursor).item))
-                           : (menu == Menu::Bag || magic ? "" : "Go well. Come back with gold.");
+    std::string_view help = cursor < count
+                                ? (magic ? CrawlerGame::SpellHelp(static_cast<Spell>(game.GetMenuEntry(cursor).spell))
+                                         : CrawlerGame::ItemHelp(game.GetMenuEntry(cursor).item))
+                                : (menu == Menu::Bag || magic ? "" : "Go well. Come back with gold.");
     if (ending)
     {
         help = cursor == 0 ? "Halvard walks free. The dead rest." : "The hat, the staff, the gold. Yours.";
     }
     else if (menu == Menu::Main)
     {
-        constexpr const char* kHelp[7] = { "What you carry.",           "What you can cast.",
-                                           "Home, with all you carry.", "Choose your keys.",
-                                           "How loud. Enter steps it.", "What the town asked of you.",
-                                           "What you have read." };
+        static constexpr std::array<const char*, 7> kHelp = {
+            "What you carry.",           "What you can cast.",          "Home, with all you carry.",
+            "Choose your keys.",         "How loud. Enter steps it.",   "What the town asked of you.",
+            "What you have read.",
+        };
         const bool barred = cursor == 2 && cursor < count && game.GetMenuEntry(cursor).count == 0;
-        help = cursor >= count || cursor >= 7 ? "" : barred ? "Not while something hunts you." : kHelp[cursor];
+        help = cursor >= count || cursor >= static_cast<int>(kHelp.size()) ? ""
+               : barred                                                    ? "Not while something hunts you."
+                                                                           : kHelp[cursor];
     }
     else if (menu == Menu::Keys)
     {
@@ -360,8 +394,8 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
     }
     else if (menu == Menu::Notes)
     {
-        constexpr const char* kKinds[3] = { "Left by someone before you.", "A book you read on this descent.",
-                                            "Halvard's diary." };
+        static constexpr std::array<const char*, 3> kKinds = { "Left by someone before you.",
+                                                               "A book you read on this descent.", "Halvard's diary." };
         help = count == 0 ? "Nothing read yet." : (cursor < count ? kKinds[game.GetMenuEntry(cursor).price % 3] : "");
     }
     else if (menu == Menu::Contracts)
@@ -376,8 +410,8 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
         if (cursor < count && !game.GetMenuEntry(cursor).label)
         {
             const int material = static_cast<int>(game.GetMenuEntry(cursor).item) - static_cast<int>(ItemKind::Moss);
-            std::snprintf(have, sizeof(have), "The village has %d %s.", game.GetLegend().materials[material],
-                          Village::MaterialName(material));
+            have.Compose("The village has ", game.GetLegend().materials[material], ' ',
+                         Village::MaterialName(material), '.');
             help = have;
         }
     }
@@ -393,17 +427,11 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
         // This run's materials, for the village, by the title.
         for (int m = Village::kMaterials - 1, x = right; m >= 0; --m)
         {
-            std::snprintf(line, sizeof(line), "%d", game.GetMaterial(m));
+            line.Compose(game.GetMaterial(m));
             x -= SmoothText::Width(line, small);
             AddText(x, m_Y + 10, kText, line, true);
             x -= 19;
-            if (m_IconCount < kMaxIcons)
-            {
-                Icon& icon = m_Icons[m_IconCount++];
-                icon.texture = textures.items[static_cast<int>(ItemKind::Moss) + m];
-                icon.x = x;
-                icon.y = m_Y + 9;
-            }
+            AddIcon(textures.items[static_cast<int>(ItemKind::Moss) + m], x, m_Y + 9);
             x -= 8;
         }
     }
@@ -415,7 +443,7 @@ void MenuPanel::Build(const CrawlerGame& game, const CrawlerTextures& textures, 
     // More lines above or below the window.
     if (rows > shown)
     {
-        const char* more = first > 0 && first + shown < rows ? "^ v" : first > 0 ? "^" : "v";
+        const std::string_view more = first > 0 && first + shown < rows ? "^ v" : first > 0 ? "^" : "v";
         AddText(right - SmoothText::Width(more, small), m_Y + m_H - 24, kAccent, more, true);
     }
 }
@@ -431,7 +459,7 @@ DUNGEON_HOT void MenuPanel::DrawRows(uint16_t* dst, int strideBytes, int firstRo
     if (m_Paper)
     {
         Paper::Draw(dst, stride, firstRow, rowCount, clipLeft, clipRight, m_ViewWidth, m_ViewHeight, m_PaperTitle,
-                    m_PaperText, m_PaperFooter[0] != 0 ? m_PaperFooter : nullptr, m_PaperHand);
+                    m_PaperText, m_PaperFooter.Empty() ? nullptr : m_PaperFooter.CStr(), m_PaperHand);
         return;
     }
     const int x1 = m_X + m_W;
@@ -447,40 +475,18 @@ DUNGEON_HOT void MenuPanel::DrawRows(uint16_t* dst, int strideBytes, int firstRo
                          m_HighlightY + kLineHeight - 3, 1, kAccent);
     }
     // The icons.
-    for (int k = 0; k < m_IconCount; ++k)
+    for (const Icon& icon : std::span(m_Icons).first(static_cast<std::size_t>(m_IconCount)))
     {
-        const Icon& icon = m_Icons[k];
-        const Texture* t = icon.texture;
-        if (!t || !t->index)
+        if (icon.texture && icon.texture->index)
         {
-            continue;
-        }
-        for (int i = 0; i < rowCount; ++i)
-        {
-            const int v = firstRow + i - icon.y;
-            if (v < 0 || v >= t->size)
-            {
-                continue;
-            }
-            uint16_t* out = dst + i * stride;
-            const uint8_t* texRow = t->index + v * t->size;
-            for (int u = 0; u < t->size; ++u)
-            {
-                const int x = icon.x + u;
-                const uint16_t pixel = t->palette[texRow[u]];
-                if (x >= clipLeft && x < clipRight && pixel != kTransparent)
-                {
-                    out[x] = pixel;
-                }
-            }
+            Dungeon::Icon::Draw(dst, stride, firstRow, rowCount, clipLeft, clipRight, icon.x, icon.y, *icon.texture);
         }
     }
-    for (int k = 0; k < m_TextCount; ++k)
+    for (const Text& t : std::span(m_Texts).first(static_cast<std::size_t>(m_TextCount)))
     {
-        const Text& t = m_Texts[k];
         SmoothText::Draw(dst, stride, firstRow, rowCount, clipLeft, clipRight, t.x, t.y, t.text, SmoothFont::kSmall,
                          t.colour, t.bold);
     }
 }
 
-}  // namespace Dungeon
+}

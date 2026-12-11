@@ -9,9 +9,11 @@
 // rows from that: Deki draws the frame strip by strip, and each strip asks for
 // its own rows. Plain code with no engine in it, so it is tested on its own.
 
-#include "../world/DungeonMap.h"
-#include "../Hot.h"
+#include "world/DungeonMap.h"
+#include "common/Hot.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -46,7 +48,8 @@ constexpr uint16_t kTransparent = 0xF81F;
 /// Something standing on the floor, drawn facing the viewer.
 struct Billboard
 {
-    Fix x = 0;  // tile units, the centre of a tile is n + 0.5
+    // tile units, the centre of a tile is n + 0.5
+    Fix x = 0;
     Fix y = 0;
     const Texture* texture = nullptr;
     /// 1 = full tile height, 0.5 = half, standing on the floor.
@@ -75,16 +78,18 @@ struct Billboard
 
 /// A sprite drawn in it is a white silhouette: index 0 transparent, every
 /// other colour white. For Billboard::palette, up to 256 colours.
-extern const uint16_t kFlashPalette[256];
+extern const uint16_t* const kFlashPalette;
 
 /// A picture drawn over the view in screen pixels, not in the world: the
 /// sword in the hero's hand. Its texture's first level is used.
 struct Overlay
 {
     const Texture* texture = nullptr;
-    int x = 0;  // its top left corner, in view pixels
+    // its top left corner, in view pixels
+    int x = 0;
     int y = 0;
-    int scale = 1;  // each texel this many pixels across
+    // each texel this many pixels across
+    int scale = 1;
 };
 
 class Raycaster
@@ -109,7 +114,7 @@ public:
     /// quarter of the work, and pixels the size of the sprites'). Everything
     /// else stays in screen pixels: sizes, rows, Project, the overlay. Set
     /// before SetSize.
-    void SetPixelSize(int size) { m_Pixel = size >= 2 ? 2 : 1; }
+    void SetPixelSize(int size) { m_Pixel = std::clamp(size, 1, 2); }
     /// The view's size in screen pixels, at most kMaxWidth across (even
     /// numbers when the pixels are doubled).
     void SetSize(int width, int height);
@@ -125,8 +130,8 @@ public:
     /// A plain wall and, one tile in five, another.
     void SetWallTextures(const Texture* wall, const Texture* altWall)
     {
-        const Texture* walls[2] = { wall, altWall };
-        SetWalls(walls, altWall ? 2 : 1);
+        const std::array<const Texture*, 2> walls = { wall, altWall };
+        SetWalls(walls.data(), altWall ? 2 : 1);
     }
 
     /// A soft round shadow on the floor (under a monster, a barrel, a coin):
@@ -143,7 +148,7 @@ public:
     void SetShadows(const Shadow* shadows, int count)
     {
         m_ShadowInput = shadows;
-        m_ShadowInputCount = count < kMaxShadows ? count : kMaxShadows;
+        m_ShadowInputCount = std::min(count, kMaxShadows);
     }
 
     /// A sky above the walls where there is no ceiling: the texture wrapped
@@ -198,7 +203,7 @@ public:
     /// How far the viewer's light reaches: things this far away (tile units,
     /// 16.16) are at the darkest shade. Changing it a little every frame makes
     /// the light flicker.
-    void SetLightReach(Fix reach) { m_LightReach = reach > kFixOne ? reach : kFixOne; }
+    void SetLightReach(Fix reach) { m_LightReach = std::max(reach, kFixOne); }
     /// Moves the horizon this many rows down from the middle of the view
     /// (the head bob of a step).
     void SetHorizonOffset(int rows) { m_HorizonOffset = rows; }
@@ -230,7 +235,8 @@ public:
     {
         kWallsStage,
         kFloorsStage,
-        kSpritesStage,  // billboards, shadows' things and the overlay
+        // billboards, shadows' things and the overlay
+        kSpritesStage,
         kStages
     };
     /// The time spent in `stage` since the last call, then zero again.
@@ -269,57 +275,87 @@ public:
 private:
     struct Column
     {
-        int16_t top = 0;     // first wall row (may be above the view)
-        int16_t bottom = 0;  // last wall row + 1
-        Fix texStart = 0;    // texture v at row `top`, in texels 16.16
-        Fix texStep = 0;     // texture v per row
+        // first wall row (may be above the view)
+        int16_t top = 0;
+        // last wall row + 1
+        int16_t bottom = 0;
+        // texture v at row `top`, in texels 16.16
+        Fix texStart = 0;
+        // texture v per row
+        Fix texStep = 0;
         Fix depth = 0;
-        Fix portalDepth = INT32_MAX;          // where the ray went through an impossible door
-        uint8_t portal = 0;                   // which one, 1-based; 0 none
-        const uint8_t* texColumn = nullptr;   // the texture's column of indices
-        const uint16_t* palette = nullptr;    // and the palette of its shade
-        const uint16_t* darker = nullptr;     // the next shade, mixed in by `dither`
-        const uint16_t* reflected = nullptr;  // a darker one, for its reflection in water
+        // where the ray went through an impossible door
+        Fix portalDepth = INT32_MAX;
+        // which one, 1-based; 0 none
+        uint8_t portal = 0;
+        // the texture's column of indices
+        const uint8_t* texColumn = nullptr;
+        // and the palette of its shade
+        const uint16_t* palette = nullptr;
+        // the next shade, mixed in by `dither`
+        const uint16_t* darker = nullptr;
+        // a darker one, for its reflection in water
+        const uint16_t* reflected = nullptr;
         uint8_t texSize = 16;
-        uint8_t dither = 0;  // how far toward `darker`, in sixteenths
+        // how far toward `darker`, in sixteenths
+        uint8_t dither = 0;
         // The storey on top of it (SetWallTops): its column of indices, null
         // for none; its rows end where the wall's begin.
         const uint8_t* upColumn = nullptr;
         const uint16_t* upPalette = nullptr;
         const uint16_t* upDarker = nullptr;
-        int16_t upFrom = 0;  // its first row (may be above the view)
+        // its first row (may be above the view)
+        int16_t upFrom = 0;
         uint8_t upSize = 16;
     };
 
     struct Placed
     {
-        int16_t left = 0;    // first screen column (may be off screen)
-        int16_t width = 0;   // columns across
-        int16_t top = 0;     // first row
-        int16_t height = 0;  // rows down
+        // first screen column (may be off screen)
+        int16_t left = 0;
+        // columns across
+        int16_t width = 0;
+        // first row
+        int16_t top = 0;
+        // rows down
+        int16_t height = 0;
         Fix depth = 0;
-        Fix texStep = 0;                    // texels per screen pixel, down
-        Fix texStepX = 0;                   // and across
-        const uint8_t* index = nullptr;     // the texture's indices
-        const uint16_t* palette = nullptr;  // the palette of its shade
+        // texels per screen pixel, down
+        Fix texStep = 0;
+        // and across
+        Fix texStepX = 0;
+        // the texture's indices
+        const uint8_t* index = nullptr;
+        // the palette of its shade
+        const uint16_t* palette = nullptr;
         uint8_t texSize = 16;
-        uint8_t through = 0;   // seen through impossible door n (1-based), 0 directly
-        int16_t cut = 0x7FFF;  // rows from here down are drawn a row lower in its picture (a breath out)
+        // seen through impossible door n (1-based), 0 directly
+        uint8_t through = 0;
+        // rows from here down are drawn a row lower in its picture (a breath out)
+        int16_t cut = 0x7FFF;
     };
     static constexpr int kMaxPlaced = kMaxBillboards * (1 + kMaxPortals);
 
     struct FloorRow
     {
-        Fix startX = 0;  // where the row's leftmost ray meets the floor
+        // where the row's leftmost ray meets the floor
+        Fix startX = 0;
         Fix startY = 0;
-        Fix stepX = 0;  // and how far along it each column moves
+        // and how far along it each column moves
+        Fix stepX = 0;
         Fix stepY = 0;
-        int paletteOffset = 0;  // the shade level's palette, in colours from a texture's first
-        uint8_t dither = 0;     // how far toward the next shade, in sixteenths
-        uint8_t sizeShift = 5;  // log2 of the texture's size
-        bool valid = false;     // false: the flat colour
-        bool isFloor = false;   // below the horizon: the floor's looks apply
-        bool canopy = false;    // above it with no ceiling: where the roofed tiles' cloth is drawn
+        // the shade level's palette, in colours from a texture's first
+        int paletteOffset = 0;
+        // how far toward the next shade, in sixteenths
+        uint8_t dither = 0;
+        // log2 of the texture's size
+        uint8_t sizeShift = 5;
+        // false: the flat colour
+        bool valid = false;
+        // below the horizon: the floor's looks apply
+        bool isFloor = false;
+        // above it with no ceiling: where the roofed tiles' cloth is drawn
+        bool canopy = false;
     };
 
     // The view in its own pixels (half the screen's when they are doubled).
@@ -334,32 +370,36 @@ private:
     int m_HorizonOffset = 0;
     Fix m_LightReach = 7 * kFixOne;
     const Texture* m_Floor = nullptr;
-    const Texture* m_Floors[kMaxFloorKinds] = {};
+    std::array<const Texture*, kMaxFloorKinds> m_Floors = {};
     int m_FloorCount = 0;
-    const Texture* m_Walls[kMaxWallKinds] = {};
+    std::array<const Texture*, kMaxWallKinds> m_Walls = {};
     int m_WallCount = 0;
     // Per tile: bits 0-2 the floor's turn and mirror, bit 3 the second floor,
     // bits 5-7 the ceiling's turn and mirror.
-    uint8_t m_CellStyle[kMapWidth * kMapHeight] = {};
-    int m_StyledFloors = -1;  // the floor count m_CellStyle was made for
-    const Texture* m_Looks[kFloorLooks] = {};
+    std::array<uint8_t, kMapWidth * kMapHeight> m_CellStyle = {};
+    // the floor count m_CellStyle was made for
+    int m_StyledFloors = -1;
+    std::array<const Texture*, kFloorLooks> m_Looks = {};
     const Texture* m_SecretWall = nullptr;
     const Texture* m_Door = nullptr;
     const Texture* m_EchoWall = nullptr;
     const Texture* m_Sky = nullptr;
-    Fix m_SkyU0 = 0;  // the sky's texel at the view's left edge, 16.16
-    Fix m_SkyDu = 0;  // and per column
+    // the sky's texel at the view's left edge, 16.16
+    Fix m_SkyU0 = 0;
+    // and per column
+    Fix m_SkyDu = 0;
     const uint8_t* m_CellWalls = nullptr;
     const Texture* const* m_CellWallTextures = nullptr;
     int m_CellWallCount = 0;
     const Texture* const* m_WallTops = nullptr;
     int m_WallTopCount = 0;
     const Texture* const* m_CellWallTops = nullptr;
-    const uint8_t* m_MapLooks = nullptr;  // the map's FloorLook per tile, for this frame
+    // the map's FloorLook per tile, for this frame
+    const uint8_t* m_MapLooks = nullptr;
     const uint8_t* m_Gloom = nullptr;
     const Texture* m_Canopy = nullptr;
-    Fix m_LightX[kMaxLights] = {};
-    Fix m_LightY[kMaxLights] = {};
+    std::array<Fix, kMaxLights> m_LightX = {};
+    std::array<Fix, kMaxLights> m_LightY = {};
     int m_LightCount = 0;
     Fix m_LightRadius = kFixOne * 2;
     bool m_Reflective = false;
@@ -373,22 +413,27 @@ private:
     void LayOut();
     FloorRow* m_FloorRows = nullptr;
     Column* m_Columns = nullptr;
-    Fix* m_CameraX = nullptr;  // -1 .. 1 across the view, per column
+    // -1 .. 1 across the view, per column
+    Fix* m_CameraX = nullptr;
     Placed* m_Placed = nullptr;
-    uint16_t* m_RowColour = nullptr;  // ceiling or floor colour per row (view height <= width)
+    // ceiling or floor colour per row (view height <= width)
+    uint16_t* m_RowColour = nullptr;
     uint16_t* m_Scratch = nullptr;
-    uint16_t m_FlatColours[4] = { 0x0000, 0x2104, 0x0000, 0x4208 };  // as SetFloorColours got them
+    // as SetFloorColours got them
+    std::array<uint16_t, 4> m_FlatColours = { 0x0000, 0x2104, 0x0000, 0x4208 };
     int m_PlacedCount = 0;
 
     // Each tile's shadow, 1-based into m_ShadowInput; 0 none.
     const Shadow* m_ShadowInput = nullptr;
     int m_ShadowInputCount = 0;
-    uint8_t m_ShadowCell[kMapWidth * kMapHeight] = {};
+    std::array<uint8_t, kMapWidth * kMapHeight> m_ShadowCell = {};
     // Each tile's light (the nearest that reaches it), 1-based; 0 none. Its
     // pool on the floor and the ceiling is worked out pixel by pixel.
-    uint8_t m_LightCell[kMapWidth * kMapHeight] = {};
-    int32_t m_LightR2 = 1;     // the lights' radius squared, in 1/256 tiles
-    int32_t m_LightScale = 0;  // turns what is left of it into brightness
+    std::array<uint8_t, kMapWidth * kMapHeight> m_LightCell = {};
+    // the lights' radius squared, in 1/256 tiles
+    int32_t m_LightR2 = 1;
+    // turns what is left of it into brightness
+    int32_t m_LightScale = 0;
     // The view, kept from Prepare for placing things on screen.
     Fix m_ViewX = 0;
     Fix m_ViewY = 0;
@@ -397,8 +442,14 @@ private:
     Fix m_PlaneX = 0;
     Fix m_PlaneY = 0;
     uint64_t (*m_Clock)() = nullptr;
-    mutable uint64_t m_StageUs[kStages] = {};
+    mutable std::array<uint64_t, kStages> m_StageUs = {};
 
+    // Prepare's steps, in the order it takes them.
+    void StyleTiles();
+    void MarkShadows();
+    void MarkLights();
+    void AimSky(int angle);
+    void EvenOutFlatWalls();
     void CastColumn(const DungeonMap& map, int x, Fix posX, Fix posY, Fix dirX, Fix dirY, Fix planeX, Fix planeY);
     void PlaceBillboards(const DungeonMap& map, const Billboard* billboards, int count, Fix posX, Fix posY, Fix dirX,
                          Fix dirY, Fix planeX, Fix planeY);
@@ -409,7 +460,6 @@ private:
     /// the palettes, the rest is mixed pixel by pixel (kDither), so the light
     /// fades without bands.
     int Shade16(Fix depth, int levels) const;
-    /// How many levels brighter the lights make (x, y): 0 to 3.
     /// How much brighter the lights make (x, y), in 128ths of the way from
     /// dark to bright (sixteenths of a level, of eight).
     int LightBoost(Fix x, Fix y) const;
@@ -420,4 +470,4 @@ private:
     uint16_t PitColour(Fix fx, Fix fy, int level) const;
 };
 
-}  // namespace Dungeon
+}

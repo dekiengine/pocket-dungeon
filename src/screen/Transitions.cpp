@@ -1,8 +1,12 @@
-#include "Transitions.h"
+#include "screen/Transitions.h"
 
-#include "../render/SmoothText.h"
+#include "common/FixedString.h"
+#include "render/SmoothText.h"
 
-#include <cstdio>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <string_view>
 
 namespace Dungeon::Transitions
 {
@@ -15,11 +19,14 @@ using SmoothText::Rgb;
 constexpr uint16_t kText = Rgb(240, 240, 244);
 constexpr uint16_t kDim = Rgb(150, 156, 170);
 constexpr uint16_t kAccent = Rgb(245, 182, 66);
-constexpr uint16_t kNew = Rgb(120, 230, 140);  // something new, or within reach
+// something new, or within reach
+constexpr uint16_t kNew = Rgb(120, 230, 140);
 constexpr int kLineGap = 22;
-constexpr int kFadeInMs = 250;  // a line, or a place's name, coming up out of the dark
+// a line, or a place's name, coming up out of the dark
+constexpr int kFadeInMs = 250;
 constexpr int kEchoGap = 26;
 constexpr int kEchoLines = 4;
+constexpr std::size_t kEchoLetters = 38;
 
 // Each voice in the echo stones has its colour.
 uint16_t VoiceColour(Lore::Speaker speaker)
@@ -39,15 +46,15 @@ uint16_t VoiceColour(Lore::Speaker speaker)
 struct FallLines
 {
     static constexpr int kMost = 10;
-    char text[kMost][48] = {};
-    uint16_t colour[kMost] = {};
+    std::array<FixedString<48>, kMost> text{};
+    std::array<uint16_t, kMost> colour{};
     int count = 0;
 
-    void Add(uint16_t c, const char* line)
+    void Add(uint16_t c, std::string_view line)
     {
         if (count < kMost)
         {
-            std::snprintf(text[count], sizeof(text[count]), "%s", line);
+            text[count].Assign(line);
             colour[count++] = c;
         }
     }
@@ -57,15 +64,15 @@ FallLines LinesOf(const CrawlerGame& game)
 {
     FallLines lines;
     const CrawlerGame::DeathReport& report = game.GetDeathReport();
-    char line[48];
+    FixedString<48> line;
     lines.Add(kText, game.GetMessage());
     if (report.depth > 0)
     {
-        std::snprintf(line, sizeof(line), "You faint on B%d...", report.depth);
+        line.Compose("You faint on B", report.depth, "...");
     }
     else
     {
-        std::snprintf(line, sizeof(line), "You faint in the Seam...");
+        line.Assign("You faint in the Seam...");
     }
     lines.Add(kText, line);
     if (report.record)
@@ -74,19 +81,24 @@ FallLines LinesOf(const CrawlerGame& game)
     }
     if (report.keptGold > 0 || report.echoGold > 0)
     {
-        std::snprintf(line, sizeof(line), "The bank kept %d gold.", report.keptGold);
+        line.Compose("The bank kept ", report.keptGold, " gold.");
         lines.Add(kAccent, line);
     }
     if (report.echoGold > 0)
     {
-        std::snprintf(line, sizeof(line), "Your echo holds %d gold.", report.echoGold);
+        line.Compose("Your echo holds ", report.echoGold, " gold.");
         lines.Add(kText, line);
     }
     if (report.materials > 0)
     {
-        std::snprintf(line, sizeof(line),
-                      report.materials == 1 ? "1 material made it home." : "%d materials made it home.",
-                      report.materials);
+        if (report.materials == 1)
+        {
+            line.Assign("1 material made it home.");
+        }
+        else
+        {
+            line.Compose(report.materials, " materials made it home.");
+        }
         lines.Add(kText, line);
     }
     // What the run opened up, and what to work toward: the reason to go
@@ -107,15 +119,21 @@ FallLines LinesOf(const CrawlerGame& game)
     return lines;
 }
 
-}  // namespace
+// How long a fall's screen with `lineCount` lines lasts.
+int LengthOf(int lineCount)
+{
+    return kFallBlackMs + lineCount * kFallLineMs + kFallReadMs + kFallOutMs;
+}
+
+}
 
 // Toward black by `amount` of 255, over every pixel of the rows: done here,
 // a row at a time, as a call for each pixel costs the PicoCalc 50 ms a frame.
 void Darken(uint16_t* dst, int stride, int rowCount, int clipLeft, int clipRight, int width, int amount)
 {
-    const int to = clipRight < width ? clipRight : width;
+    const int to = std::min(clipRight, width);
     // How much of each pixel stays, in 32nds: none once it is all but black.
-    const uint32_t keep = amount >= 248 ? 0 : 32 - (static_cast<uint32_t>(amount > 0 ? amount : 0) >> 3);
+    const uint32_t keep = amount >= 248 ? 0 : 32 - (static_cast<uint32_t>(std::max(amount, 0)) >> 3);
     for (int i = 0; i < rowCount; ++i)
     {
         uint16_t* out = dst + i * stride;
@@ -139,7 +157,7 @@ void Darken(uint16_t* dst, int stride, int rowCount, int clipLeft, int clipRight
 
 int FallLength(const CrawlerGame& game)
 {
-    return kFallBlackMs + LinesOf(game).count * kFallLineMs + kFallReadMs + kFallOutMs;
+    return LengthOf(LinesOf(game).count);
 }
 
 void DrawFall(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int clipRight, int width, int height,
@@ -148,7 +166,7 @@ void DrawFall(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLef
     Darken(dst, stride, rowCount, clipLeft, clipRight, width,
            deadMs < kFallBlackMs ? deadMs * 255 / kFallBlackMs : 255);
     const FallLines lines = LinesOf(game);
-    const int length = kFallBlackMs + lines.count * kFallLineMs + kFallReadMs + kFallOutMs;
+    const int length = LengthOf(lines.count);
     // The lines leave together at the end, back into the dark.
     const int out = deadMs > length - kFallOutMs ? (length - deadMs) * 255 / kFallOutMs : 255;
     const int top = (height - lines.count * kLineGap) / 2;
@@ -160,7 +178,7 @@ void DrawFall(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLef
             break;
         }
         int alpha = since < kFadeInMs ? since * 255 / kFadeInMs : 255;
-        alpha = alpha * (out < 0 ? 0 : out) / 255;
+        alpha = alpha * std::max(out, 0) / 255;
         const uint16_t colour = SmoothText::Mix(0x0000, lines.colour[i], alpha);
         SmoothText::Draw(dst, stride, firstRow, rowCount, clipLeft, clipRight,
                          (width - SmoothText::Width(lines.text[i], SmoothFont::kSmall)) / 2, top + i * kLineGap,
@@ -178,7 +196,7 @@ void DrawEcho(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLef
 {
     Darken(dst, stride, rowCount, clipLeft, clipRight, width, ms < kEchoDarkMs ? ms * 255 / kEchoDarkMs : 255);
     const int top = (height - kEchoLines * kEchoGap) / 2 - (ending ? kEchoGap / 2 : 0);
-    const auto draw = [&](int line, int y, uint16_t colour, const char* text)
+    const auto draw = [&](int line, int y, uint16_t colour, std::string_view text)
     {
         const int since = ms - (kEchoDarkMs + line * kEchoLineMs);
         if (since <= 0)
@@ -190,22 +208,15 @@ void DrawEcho(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLef
                          (width - SmoothText::Width(text, SmoothFont::kSmall)) / 2, y, text, SmoothFont::kSmall,
                          SmoothText::Mix(0x0000, colour, alpha), true);
     };
-    const char* text = echo.text;
-    for (int i = 0; i < kEchoLines && *text != 0; ++i)
+    std::string_view text = echo.text;
+    for (int i = 0; i < kEchoLines && !text.empty(); ++i)
     {
-        char row[40];
-        int n = 0;
-        while (text[n] != 0 && text[n] != '\n' && n < 38)
+        const std::size_t n = std::min({ text.find('\n'), kEchoLetters, text.size() });
+        draw(i, top + i * kEchoGap, VoiceColour(echo.voice[i]), text.substr(0, n));
+        text.remove_prefix(n);
+        if (!text.empty() && text.front() == '\n')
         {
-            row[n] = text[n];
-            ++n;
-        }
-        row[n] = 0;
-        draw(i, top + i * kEchoGap, VoiceColour(echo.voice[i]), row);
-        text += n;
-        if (*text == '\n')
-        {
-            ++text;
+            text.remove_prefix(1);
         }
     }
     if (ending)
@@ -240,4 +251,4 @@ void DrawPlace(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLe
     }
 }
 
-}  // namespace Dungeon::Transitions
+}

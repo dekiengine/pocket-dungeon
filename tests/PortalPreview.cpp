@@ -2,7 +2,7 @@
 // from the side and from behind (just a frame), and a walk through it frame
 // by frame. Not a test: a preview. Usage: PortalPreview <out folder>
 
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 #include "../src/render/Raycaster.h"
 #include "RayStorage.h"
 #include "../src/render/Textures.gen.h"

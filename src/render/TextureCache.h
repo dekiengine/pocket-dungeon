@@ -7,8 +7,9 @@
 // load. The room is handed in (the Crawler allocates it through the
 // engine); what does not fit stays where it is. No engine.
 
-#include "Raycaster.h"
+#include "render/Raycaster.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -41,7 +42,7 @@ private:
         const Texture* source = nullptr;
         Texture copy;
     };
-    Held m_Held[kMaxHeld];
+    std::array<Held, kMaxHeld> m_Held;
     int m_Count = 0;
     uint8_t* m_Storage = nullptr;
     size_t m_Size = 0;
@@ -50,4 +51,4 @@ private:
     void* Take(size_t bytes);
 };
 
-}  // namespace Dungeon
+}

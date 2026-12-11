@@ -1,6 +1,7 @@
-#include "TextureCache.h"
+#include "render/TextureCache.h"
 
-#include <cstring>
+#include <algorithm>
+#include <span>
 
 namespace Dungeon
 {
@@ -36,11 +37,11 @@ const Texture* TextureCache::Hold(const Texture* texture, bool livePalette)
     {
         return texture;
     }
-    for (int i = 0; i < m_Count; ++i)
+    for (const Held& held : std::span(m_Held).first(m_Count))
     {
-        if (m_Held[i].source == texture)
+        if (held.source == texture)
         {
-            return &m_Held[i].copy;
+            return &held.copy;
         }
     }
     if (m_Count >= kMaxHeld)
@@ -54,20 +55,21 @@ const Texture* TextureCache::Hold(const Texture* texture, bool livePalette)
     uint16_t* palette = livePalette ? nullptr : static_cast<uint16_t*>(Take(colours * sizeof(uint16_t)));
     if (!index || (!livePalette && !palette))
     {
-        m_Used = used;  // no room for all of it: none of it
+        // no room for all of it: none of it
+        m_Used = used;
         return texture;
     }
-    std::memcpy(index, texture->index, pixels);
+    std::copy_n(texture->index, pixels, index);
     Held& held = m_Held[m_Count++];
     held.source = texture;
     held.copy = *texture;
     held.copy.index = index;
     if (palette)
     {
-        std::memcpy(palette, texture->palette, colours * sizeof(uint16_t));
+        std::copy_n(texture->palette, colours, palette);
         held.copy.palette = palette;
     }
     return &held.copy;
 }
 
-}  // namespace Dungeon
+}

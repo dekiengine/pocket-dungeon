@@ -2,13 +2,16 @@
 // two (drink from the barrel or smash it, knock on the coffin or open it):
 // which ones are still open, the menu that offers them, and what each does.
 
-#include "CrawlerGame.h"
+#include "game/CrawlerGame.h"
 
-#include "Contracts.h"
-#include "CrawlerGameData.h"
-#include "Village.h"
+#include "common/FixedString.h"
+#include "world/Contracts.h"
+#include "game/GameData.h"
+#include "world/Village.h"
 
-#include <cstdio>
+#include <algorithm>
+#include <array>
+#include <optional>
 
 namespace Dungeon
 {
@@ -27,9 +30,96 @@ enum class After : uint8_t
     All,
 };
 
-constexpr uint8_t kNoWeapon = 15;  // an empty place on a weapon rack
+// an empty place on a weapon rack
+constexpr uint8_t kNoWeapon = 15;
+// The names the hero knows: Puddle's, Halvard's and Sigrun's.
+constexpr int kKnownNames = 3;
+constexpr int kMostTipsy = 30;
 
-}  // namespace
+uint8_t PickRackWeapons(const CrawlerGame& game, Random& random)
+{
+    // Two weapons the hero could use and does not hold, one to a side.
+    std::array<uint8_t, kWeapons> found{};
+    int count = 0;
+    for (int w = 0; w < kWeapons; ++w)
+    {
+        if (w != static_cast<int>(game.GetWeapon()) && game.IsWeaponUnlocked(static_cast<Weapon>(w)))
+        {
+            found[count++] = static_cast<uint8_t>(w);
+        }
+    }
+    const int first = count > 0 ? random.Range(0, count - 1) : -1;
+    const int second = count > 1 ? (first + random.Range(1, count - 1)) % count : -1;
+    return static_cast<uint8_t>((first >= 0 ? found[first] : kNoWeapon) |
+                                ((second >= 0 ? found[second] : kNoWeapon) << 4));
+}
+
+// What it sounds like, where the game's changes would not say.
+std::optional<Cue> DeedSound(Deed deed)
+{
+    switch (deed)
+    {
+        case Deed::Drink:
+        case Deed::DrinkDeep:
+        case Deed::Wash:
+        case Deed::FillSkin: return Cue::Drink;
+        case Deed::EatBerries:
+        case Deed::EatMushroom:
+        case Deed::Cook:
+        case Deed::FeedCage: return Cue::Eat;
+        case Deed::Pray:
+        case Deed::Bow:
+        case Deed::TouchCrystal:
+        case Deed::PrayStone:
+        case Deed::GiveName:
+        case Deed::ReadStone: return Cue::Pray;
+        case Deed::Dig:
+        case Deed::DigBasket:
+        case Deed::SearchCart:
+        case Deed::BreakCrystal: return Cue::Dig;
+        case Deed::PickLock:
+        case Deed::ForceLock:
+        case Deed::OpenChest:
+        case Deed::OpenCoffin:
+        case Deed::OpenCage:
+        case Deed::PryGem: return Cue::Lock;
+        case Deed::Sharpen:
+        case Deed::MendArmour: return Cue::Sharpen;
+        case Deed::Warm:
+        case Deed::Sleep: return Cue::Heal;
+        default: return std::nullopt;
+    }
+}
+
+Reveal DeedReveal(Deed deed)
+{
+    switch (deed)
+    {
+        case Deed::Search:
+        case Deed::OpenCoffin:
+        case Deed::Knock:
+        case Deed::OpenChest:
+        case Deed::PickLock:
+        case Deed::ForceLock:
+        case Deed::ReachIn:
+        case Deed::ReachForPearl:
+        case Deed::Dig:
+        case Deed::DigBasket:
+        case Deed::SearchCart:
+        case Deed::SearchShelf:
+        case Deed::SearchCamp:
+        case Deed::OpenCage:
+        case Deed::LookMirror:
+        case Deed::DrinkDeep:
+        case Deed::EatMushroom: return Reveal::Opened;
+        case Deed::Smash:
+        case Deed::BreakCrystal:
+        case Deed::BreakMirror: return Reveal::Blow;
+        default: return Reveal::Now;
+    }
+}
+
+}
 
 void CrawlerGame::SetUpProp(Prop& prop)
 {
@@ -37,29 +127,17 @@ void CrawlerGame::SetUpProp(Prop& prop)
     prop.state = 0;
     switch (PropIndex(prop))
     {
-        case kAleBarrel: prop.state = 3; break;                                        // gulps
-        case kCoffin: prop.state = m_Depth > 1 && m_Random.Chance(35) ? 1 : 0; break;  // someone is in
-        case kWeaponRack:
-        {
-            // Two weapons the hero could use and does not hold, one to a side.
-            uint8_t found[kWeapons];
-            int count = 0;
-            for (int w = 0; w < kWeapons; ++w)
-            {
-                if (w != static_cast<int>(m_Weapon) && IsWeaponUnlocked(static_cast<Weapon>(w)))
-                {
-                    found[count++] = static_cast<uint8_t>(w);
-                }
-            }
-            const int first = count > 0 ? m_Random.Range(0, count - 1) : -1;
-            const int second = count > 1 ? (first + m_Random.Range(1, count - 1)) % count : -1;
-            prop.state = static_cast<uint8_t>((first >= 0 ? found[first] : kNoWeapon) |
-                                              ((second >= 0 ? found[second] : kNoWeapon) << 4));
-            break;
-        }
-        case kFishBasket: prop.state = 2; break;                                         // fish to take
-        case kCage: prop.state = m_Depth > 1 && m_Random.Chance(30) ? 1 : 0; break;      // it bites
-        case kOldChest: prop.state = m_Depth > 1 && m_Random.Chance(30) ? 1 : 0; break;  // it is no chest
+        // gulps
+        case kAleBarrel: prop.state = 3; break;
+        // someone is in
+        case kCoffin: prop.state = m_Depth > 1 && m_Random.Chance(35) ? 1 : 0; break;
+        case kWeaponRack: prop.state = PickRackWeapons(*this, m_Random); break;
+        // fish to take
+        case kFishBasket: prop.state = 2; break;
+        // it bites
+        case kCage: prop.state = m_Depth > 1 && m_Random.Chance(30) ? 1 : 0; break;
+        // it is no chest
+        case kOldChest: prop.state = m_Depth > 1 && m_Random.Chance(30) ? 1 : 0; break;
         default: break;
     }
 }
@@ -106,7 +184,8 @@ Deed CrawlerGame::ThingDeed(int choice) const
         // A stone listener: a prayer (once), a name it has not heard, and
         // with a piece of the heart in hand the name cut into it.
         const bool can = choice == 0 ? !m_Features[m_ThingFeature].used : choice == 1 ? NextName() >= 0 : m_Shards > 0;
-        constexpr Deed kDeeds[kThingDeeds] = { Deed::PrayStone, Deed::GiveName, Deed::SayHeartName };
+        static constexpr std::array<Deed, kThingDeeds> kDeeds = { Deed::PrayStone, Deed::GiveName,
+                                                                  Deed::SayHeartName };
         return can ? kDeeds[choice] : Deed::None;
     }
     if (m_ThingFeature >= 0 && !m_Features[m_ThingFeature].used)
@@ -215,7 +294,7 @@ void CrawlerGame::UseProp(int index)
 
 int CrawlerGame::NextName() const
 {
-    for (int name = 0; name < 3; ++name)
+    for (int name = 0; name < kKnownNames; ++name)
     {
         if ((m_WordsUsed & (1u << name)) == 0)
         {
@@ -264,7 +343,7 @@ void CrawlerGame::ThrowFood(ItemKind kind)
     // To the first thing in line, a few tiles off: it eats, and is busy.
     constexpr int kReach = 5;
     constexpr int kBusy = 4;
-    char text[kMessageLength];
+    FixedString<kMessageLength> text;
     for (int i = 1; i <= kReach; ++i)
     {
         const Cell c = Ahead(m_Hero, m_Facing, i);
@@ -282,14 +361,14 @@ void CrawlerGame::ThrowFood(ItemKind kind)
         if (m.kind >= MonsterKind::Mimic)
         {
             // The big ones, and the dead, are not hungry for that.
-            std::snprintf(text, sizeof(text), "The %s does not even look at it.", name);
-            Say(text);
+            text.Compose("The ", name, " does not even look at it.");
+            Say(text.CStr());
             return;
         }
         --m_Bag[static_cast<int>(kind)];
-        m.frozen = m.frozen > kBusy ? m.frozen : kBusy;
-        std::snprintf(text, sizeof(text), "The %s falls on it, and forgets you a while.", name);
-        Say(text);
+        m.frozen = std::max(m.frozen, kBusy);
+        text.Compose("The ", name, " falls on it, and forgets you a while.");
+        Say(text.CStr());
         TurnEnds();
         return;
     }
@@ -298,7 +377,7 @@ void CrawlerGame::ThrowFood(ItemKind kind)
 
 void CrawlerGame::EatGlowcap()
 {
-    char text[kMessageLength];
+    FixedString<kMessageLength> text;
     const int roll = m_Random.Range(0, 99);
     if (roll < 15)
     {
@@ -308,28 +387,28 @@ void CrawlerGame::EatGlowcap()
     }
     else if (roll < 45)
     {
-        m_Mp = m_Mp + 4 < m_MaxMp ? m_Mp + 4 : m_MaxMp;
-        std::snprintf(text, sizeof(text), "Your teeth buzz. MP %d.", m_Mp);
-        Say(text);
+        m_Mp = std::min(m_Mp + 4, m_MaxMp);
+        text.Compose("Your teeth buzz. MP ", m_Mp, ".");
+        Say(text.CStr());
     }
     else if (roll < 75)
     {
-        m_Hp = m_Hp + 6 < m_MaxHp ? m_Hp + 6 : m_MaxHp;
-        std::snprintf(text, sizeof(text), "Earthy, and good. HP %d.", m_Hp);
-        Say(text);
+        m_Hp = std::min(m_Hp + 6, m_MaxHp);
+        text.Compose("Earthy, and good. HP ", m_Hp, ".");
+        Say(text.CStr());
     }
     else
     {
-        m_Hp = m_Hp > 3 ? m_Hp - 3 : 1;
-        std::snprintf(text, sizeof(text), "Bitter. Your stomach turns. HP %d.", m_Hp);
-        Say(text);
+        m_Hp = std::max(m_Hp - 3, 1);
+        text.Compose("Bitter. Your stomach turns. HP ", m_Hp, ".");
+        Say(text.CStr());
     }
 }
 
 void CrawlerGame::FillThingMenu()
 {
-    constexpr const char* kTake[kWeapons] = { "Take the sword", "Take the axe", "Take the spear", "Take the dagger",
-                                              "Take the hammer" };
+    static constexpr std::array<const char*, kWeapons> kTake = { "Take the sword", "Take the axe", "Take the spear",
+                                                                 "Take the dagger", "Take the hammer" };
     for (int choice = 0; choice < kThingDeeds && m_MenuCount < kMaxMenu; ++choice)
     {
         const Deed deed = ThingDeed(choice);
@@ -341,7 +420,8 @@ void CrawlerGame::FillThingMenu()
         e = MenuEntry{};
         e.deed = deed;
         e.price = choice;
-        e.count = 1;  // it can be done
+        // it can be done
+        e.count = 1;
         e.label = kDeedInfo[static_cast<int>(deed)].label;
         if (deed == Deed::TakeFirst || deed == Deed::TakeSecond)
         {
@@ -368,7 +448,8 @@ void CrawlerGame::FillThingMenu()
         }
         else if (deed == Deed::SayHeartName)
         {
-            e.count = m_Shards >= Lore::kShards ? 1 : 0;  // the heart must be whole
+            // the heart must be whole
+            e.count = m_Shards >= Lore::kShards ? 1 : 0;
         }
         else if (deed == Deed::Eat || deed == Deed::Throw)
         {
@@ -432,38 +513,9 @@ void CrawlerGame::BreakProp(Prop& prop)
 void CrawlerGame::DoDeed(const MenuEntry& entry)
 {
     m_Gained = -1;
-    // What it sounds like, where the game's changes would not say.
-    switch (entry.deed)
+    if (const std::optional<Cue> cue = DeedSound(entry.deed))
     {
-        case Deed::Drink:
-        case Deed::DrinkDeep:
-        case Deed::Wash:
-        case Deed::FillSkin: Sound(Cue::Drink); break;
-        case Deed::EatBerries:
-        case Deed::EatMushroom:
-        case Deed::Cook:
-        case Deed::FeedCage: Sound(Cue::Eat); break;
-        case Deed::Pray:
-        case Deed::Bow:
-        case Deed::TouchCrystal:
-        case Deed::PrayStone:
-        case Deed::GiveName:
-        case Deed::ReadStone: Sound(Cue::Pray); break;
-        case Deed::Dig:
-        case Deed::DigBasket:
-        case Deed::SearchCart:
-        case Deed::BreakCrystal: Sound(Cue::Dig); break;
-        case Deed::PickLock:
-        case Deed::ForceLock:
-        case Deed::OpenChest:
-        case Deed::OpenCoffin:
-        case Deed::OpenCage:
-        case Deed::PryGem: Sound(Cue::Lock); break;
-        case Deed::Sharpen:
-        case Deed::MendArmour: Sound(Cue::Sharpen); break;
-        case Deed::Warm:
-        case Deed::Sleep: Sound(Cue::Heal); break;
-        default: break;
+        Sound(*cue);
     }
     DoDeedNow(entry);
     // What a contract asked for turns up where it was said to be: the doll
@@ -489,30 +541,7 @@ void CrawlerGame::DoDeed(const MenuEntry& entry)
     {
         return;
     }
-    switch (entry.deed)
-    {
-        case Deed::Search:
-        case Deed::OpenCoffin:
-        case Deed::Knock:
-        case Deed::OpenChest:
-        case Deed::PickLock:
-        case Deed::ForceLock:
-        case Deed::ReachIn:
-        case Deed::ReachForPearl:
-        case Deed::Dig:
-        case Deed::DigBasket:
-        case Deed::SearchCart:
-        case Deed::SearchShelf:
-        case Deed::SearchCamp:
-        case Deed::OpenCage:
-        case Deed::LookMirror:
-        case Deed::DrinkDeep:
-        case Deed::EatMushroom: ShowResult(Reveal::Opened); break;
-        case Deed::Smash:
-        case Deed::BreakCrystal:
-        case Deed::BreakMirror: ShowResult(Reveal::Blow); break;
-        default: ShowResult(Reveal::Now); break;
-    }
+    ShowResult(DeedReveal(entry.deed));
 }
 
 bool CrawlerGame::LooksSpent(const Prop& prop) const
@@ -523,9 +552,12 @@ bool CrawlerGame::LooksSpent(const Prop& prop) const
     }
     switch (PropIndex(prop))
     {
-        case kAleBarrel: return false;                 // it only looks like a barrel either way
-        case kFishBasket: return prop.state == 0;      // the fish are gone
-        case kSentinel: return (prop.state & 1) != 0;  // the gem is out of its eye
+        // it only looks like a barrel either way
+        case kAleBarrel: return false;
+        // the fish are gone
+        case kFishBasket: return prop.state == 0;
+        // the gem is out of its eye
+        case kSentinel: return (prop.state & 1) != 0;
         default: return !HasDeeds(prop);
     }
 }
@@ -535,10 +567,10 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
     Prop* prop = m_ThingProp >= 0 ? &m_Props[m_ThingProp] : nullptr;
     Feature* feature = m_ThingFeature >= 0 ? &m_Features[m_ThingFeature] : nullptr;
     const Cell at = prop ? prop->at : feature ? feature->at : m_Hero;
-    char text[kMessageLength];
-    const auto heal = [this](int amount) { m_Hp = m_Hp + amount < m_MaxHp ? m_Hp + amount : m_MaxHp; };
-    const auto mana = [this](int amount) { m_Mp = m_Mp + amount < m_MaxMp ? m_Mp + amount : m_MaxMp; };
-    const auto hurt = [this](int amount) { m_Hp = m_Hp > amount ? m_Hp - amount : 1; };
+    FixedString<kMessageLength> text;
+    const auto heal = [this](int amount) { m_Hp = std::min(m_Hp + amount, m_MaxHp); };
+    const auto mana = [this](int amount) { m_Mp = std::min(m_Mp + amount, m_MaxMp); };
+    const auto hurt = [this](int amount) { m_Hp = std::max(m_Hp - amount, 1); };
     // Something comes out beside the thing: which monster, or null.
     const auto wake = [this, at]() -> Monster*
     {
@@ -561,13 +593,17 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             break;
         case Deed::Drink:
             heal(4);
-            m_Tipsy = m_Tipsy + 10 < 30 ? m_Tipsy + 10 : 30;
-            prop->state = prop->state > 0 ? prop->state - 1 : 0;
-            std::snprintf(text, sizeof(text),
-                          prop->state > 0 ? "Thick and bitter. HP %d. The floor tilts a little."
-                                          : "The last of it. HP %d. The barrel rings hollow.",
-                          m_Hp);
-            Say(text);
+            m_Tipsy = std::min(m_Tipsy + 10, kMostTipsy);
+            prop->state = static_cast<uint8_t>(std::max(prop->state - 1, 0));
+            if (prop->state > 0)
+            {
+                text.Compose("Thick and bitter. HP ", m_Hp, ". The floor tilts a little.");
+            }
+            else
+            {
+                text.Compose("The last of it. HP ", m_Hp, ". The barrel rings hollow.");
+            }
+            Say(text.CStr());
             after = prop->state > 0 ? After::Kept : After::Done;
             break;
         case Deed::Smash: BreakProp(*prop); return;
@@ -575,14 +611,14 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             if (m_Random.Chance(80))
             {
                 heal(6);
-                std::snprintf(text, sizeof(text), "Sweet, then sharp. HP %d.", m_Hp);
+                text.Compose("Sweet, then sharp. HP ", m_Hp, ".");
             }
             else
             {
                 heal(2);
-                std::snprintf(text, sizeof(text), "Sour enough to cross your eyes. HP %d.", m_Hp);
+                text.Compose("Sour enough to cross your eyes. HP ", m_Hp, ".");
             }
-            Say(text);
+            Say(text.CStr());
             after = After::All;
             break;
         case Deed::PickBerries:
@@ -599,13 +635,13 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             const Monster* woken = m_Random.Chance(50) ? wake() : nullptr;
             if (woken)
             {
-                std::snprintf(text, sizeof(text), "%d gold. The dead do mind: a %s!", found, StatsOf(woken->kind).name);
+                text.Compose(found, " gold. The dead do mind: a ", StatsOf(woken->kind).name, "!");
             }
             else
             {
-                std::snprintf(text, sizeof(text), "%d gold. The candles gutter. Nothing comes.", found);
+                text.Compose(found, " gold. The candles gutter. Nothing comes.");
             }
-            Say(text);
+            Say(text.CStr());
             break;
         }
         case Deed::OpenCoffin:
@@ -615,8 +651,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             if (inside)
             {
                 // What it lay on is still in there, for after.
-                std::snprintf(text, sizeof(text), "The lid grinds aside. A %s sits up.", StatsOf(inside->kind).name);
-                Say(text);
+                text.Compose("The lid grinds aside. A ", StatsOf(inside->kind).name, " sits up.");
+                Say(text.CStr());
                 after = After::Kept;
                 break;
             }
@@ -629,8 +665,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             break;
         case Deed::TouchCrystal:
             mana(6);
-            std::snprintf(text, sizeof(text), "Cold runs up your arm and stays. MP %d.", m_Mp);
-            Say(text);
+            text.Compose("Cold runs up your arm and stays. MP ", m_Mp, ".");
+            Say(text.CStr());
             after = After::All;
             break;
         case Deed::BreakCrystal:
@@ -662,27 +698,27 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             else
             {
                 hurt(3);
-                std::snprintf(text, sizeof(text), "It snaps shut on your wrist. HP %d.", m_Hp);
-                Say(text);
+                text.Compose("It snaps shut on your wrist. HP ", m_Hp, ".");
+                Say(text.CStr());
                 after = After::Kept;
             }
             break;
         case Deed::Sharpen:
             ++m_Attack;
-            std::snprintf(text, sizeof(text), "Sparks, then a clean edge. Atk %d.", m_Attack);
-            Say(text);
+            text.Compose("Sparks, then a clean edge. Atk ", m_Attack, ".");
+            Say(text.CStr());
             after = After::All;
             break;
         case Deed::MendArmour:
             ++m_Defense;
-            std::snprintf(text, sizeof(text), "You beat the dents flat. Def %d.", m_Defense);
-            Say(text);
+            text.Compose("You beat the dents flat. Def ", m_Defense, ".");
+            Say(text.CStr());
             after = After::All;
             break;
         case Deed::Warm:
             heal(8);
-            std::snprintf(text, sizeof(text), "The heat gets into your bones. HP %d.", m_Hp);
-            Say(text);
+            text.Compose("The heat gets into your bones. HP ", m_Hp, ".");
+            Say(text.CStr());
             break;
         case Deed::Cook:
         {
@@ -705,11 +741,10 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
                 Say("It stews down blue, and safe. HP and MP full.");
                 break;
             }
-            std::snprintf(text, sizeof(text),
-                          food == ItemKind::Fish ? "The skin crackles. A real meal. HP %d."
-                                                 : "It spits and browns. A real meal. HP %d.",
-                          m_Hp);
-            Say(text);
+            text.Compose(food == ItemKind::Fish ? "The skin crackles. A real meal. HP "
+                                                : "It spits and browns. A real meal. HP ",
+                         m_Hp, ".");
+            Say(text.CStr());
             break;
         }
         case Deed::TakeFirst:
@@ -720,7 +755,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             }
             else
             {
-                Gain(entry.item, "Off the rack: ");  // a whetstone
+                // a whetstone
+                Gain(entry.item, "Off the rack: ");
                 after = After::All;
             }
             break;
@@ -775,8 +811,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             const int found = m_Random.Range(8, 14) * m_Depth;
             m_Gold += found;
             m_SwingMs = kSwingMs;
-            std::snprintf(text, sizeof(text), "The lid splits. %d gold, and broken glass.", found);
-            Say(text);
+            text.Compose("The lid splits. ", found, " gold, and broken glass.");
+            Say(text.CStr());
             after = After::All;
             break;
         }
@@ -784,8 +820,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             if (m_Random.Chance(15))
             {
                 hurt(2);
-                std::snprintf(text, sizeof(text), "Something in there bites. HP %d.", m_Hp);
-                Say(text);
+                text.Compose("Something in there bites. HP ", m_Hp, ".");
+                Say(text.CStr());
                 after = After::Kept;
             }
             else
@@ -798,8 +834,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
         case Deed::Wash:
             heal(8);
             feature->used = true;
-            std::snprintf(text, sizeof(text), "Cold and clean. The sting goes out. HP %d.", m_Hp);
-            Say(text);
+            text.Compose("Cold and clean. The sting goes out. HP ", m_Hp, ".");
+            Say(text.CStr());
             break;
         case Deed::PryGem:
             if (!Carry(ItemKind::Gem, 1, "It comes free. "))
@@ -807,21 +843,22 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
                 after = After::Kept;
                 break;
             }
-            prop->state = 1;  // the eye is empty
+            // the eye is empty
+            prop->state = 1;
             if (m_Random.Chance(45))
             {
                 hurt(4);
                 m_ShakeMs = kShakeMs;
-                std::snprintf(text, sizeof(text), "The gem comes free. So does his sword arm. HP %d.", m_Hp);
-                Say(text);
+                text.Compose("The gem comes free. So does his sword arm. HP ", m_Hp, ".");
+                Say(text.CStr());
             }
             after = After::All;
             break;
         case Deed::Bow:
             m_MaxHp += 2;
             m_Hp += 2;
-            std::snprintf(text, sizeof(text), "You bow. Stone creaks. You stand taller. Max HP %d.", m_MaxHp);
-            Say(text);
+            text.Compose("You bow. Stone creaks. You stand taller. Max HP ", m_MaxHp, ".");
+            Say(text.CStr());
             after = After::All;
             break;
         case Deed::ReadStone: Say(kEpitaphs[m_Random.Range(0, kEpitaphCount - 1)]); break;
@@ -830,9 +867,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             const Monster* risen = m_Depth > 1 && m_Random.Chance(35) ? wake() : nullptr;
             if (risen)
             {
-                std::snprintf(text, sizeof(text), "Your blade hits wood. The wood hits back: a %s!",
-                              StatsOf(risen->kind).name);
-                Say(text);
+                text.Compose("Your blade hits wood. The wood hits back: a ", StatsOf(risen->kind).name, "!");
+                Say(text.CStr());
             }
             else if (m_Random.Chance(50))
             {
@@ -851,7 +887,7 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
                 after = After::Kept;
                 break;
             }
-            prop->state = prop->state > 0 ? prop->state - 1 : 0;
+            prop->state = static_cast<uint8_t>(std::max(prop->state - 1, 0));
             after = prop->state > 0 ? After::Kept : After::Done;
             break;
         case Deed::DigBasket:
@@ -934,7 +970,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             --food;
             Say((prop->state & 1) != 0 ? "It takes the food. Then it tries for the fingers."
                                        : "It eats from your hand. Something like a purr.");
-            prop->state = static_cast<uint8_t>(prop->state | 2);  // fed
+            // fed
+            prop->state = static_cast<uint8_t>(prop->state | 2);
             break;
         }
         case Deed::OpenCage:
@@ -947,17 +984,17 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
                 {
                     // Fed, it comes out slow.
                     out->frozen = fed ? 3 : 0;
-                    std::snprintf(text, sizeof(text),
-                                  fed ? "A %s comes out slow, still chewing." : "A %s comes out teeth first.",
-                                  StatsOf(out->kind).name);
-                    Say(text);
+                    text.Compose("A ", StatsOf(out->kind).name,
+                                 fed ? " comes out slow, still chewing." : " comes out teeth first.");
+                    Say(text.CStr());
                     after = After::All;
                     break;
                 }
             }
             // A friend: it leaves something, more for having been fed.
-            constexpr ItemKind kThanks[] = { ItemKind::Heart, ItemKind::Elixir, ItemKind::Gem };
-            Gain(fed ? kThanks[m_Random.Range(0, 2)] : PickLoot(true), "It bolts, and leaves a gift: ");
+            static constexpr std::array kThanks = { ItemKind::Heart, ItemKind::Elixir, ItemKind::Gem };
+            const int last = static_cast<int>(kThanks.size()) - 1;
+            Gain(fed ? kThanks[m_Random.Range(0, last)] : PickLoot(true), "It bolts, and leaves a gift: ");
             after = After::All;
             break;
         }
@@ -982,8 +1019,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
                 prop->present = false;
                 m_ShakeMs = kShakeMs;
                 m_Map.ComputeDistances(m_Hero);
-                std::snprintf(text, sizeof(text), "The lid has teeth. HP %d. It scuttles off.", m_Hp);
-                Say(text);
+                text.Compose("The lid has teeth. HP ", m_Hp, ". It scuttles off.");
+                Say(text.CStr());
                 ++m_Version;
                 return;
             }
@@ -1002,20 +1039,19 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             {
                 m_MaxMp += 2;
                 m_Mp += 2;
-                std::snprintf(text, sizeof(text), "Your reflection nods to you. Max MP %d.", m_MaxMp);
-                Say(text);
+                text.Compose("Your reflection nods to you. Max MP ", m_MaxMp, ".");
+                Say(text.CStr());
             }
             else if (roll < 80)
             {
                 hurt(3);
-                std::snprintf(text, sizeof(text), "Your reflection blinks first. Then it smiles. HP %d.", m_Hp);
-                Say(text);
+                text.Compose("Your reflection blinks first. Then it smiles. HP ", m_Hp, ".");
+                Say(text.CStr());
             }
             else if (const Monster* out = wake())
             {
-                std::snprintf(text, sizeof(text), "It was not your reflection. A %s steps out.",
-                              StatsOf(out->kind).name);
-                Say(text);
+                text.Compose("It was not your reflection. A ", StatsOf(out->kind).name, " steps out.");
+                Say(text.CStr());
             }
             else
             {
@@ -1057,7 +1093,7 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
         {
             // The names the hero knows, one a time: each gives once a run.
             const int name = NextName();
-            m_WordsUsed = static_cast<uint16_t>(m_WordsUsed | (name >= 0 && name < 3 ? 1u << name : 0u));
+            m_WordsUsed = static_cast<uint16_t>(m_WordsUsed | (name >= 0 && name < kKnownNames ? 1u << name : 0u));
             if (name == 0)
             {
                 Carry(ItemKind::Snack, 1, "\"Puddle.\" The stone gives up a snack. ");
@@ -1071,8 +1107,8 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
             {
                 m_MaxMp += 2;
                 m_Mp = m_MaxMp;
-                std::snprintf(text, sizeof(text), "\"Sigrun.\" Green light, for a moment. Max MP %d.", m_MaxMp);
-                Say(text);
+                text.Compose("\"Sigrun.\" Green light, for a moment. Max MP ", m_MaxMp, ".");
+                Say(text.CStr());
             }
             else
             {
@@ -1104,4 +1140,4 @@ void CrawlerGame::DoDeedNow(const MenuEntry& entry)
     ++m_Version;
 }
 
-}  // namespace Dungeon
+}

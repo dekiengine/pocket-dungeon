@@ -6,7 +6,7 @@
 // the numbers are a floor, and what matters is how they compare.
 // Not a test. Usage: BalancePreview [runs] [details]
 
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 #include "Walk.h"
 
 #include <cstdio>

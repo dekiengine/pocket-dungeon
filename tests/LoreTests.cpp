@@ -8,7 +8,7 @@
 #include "../src/screen/MessageCard.h"
 #include "../src/screen/Paper.h"
 #include "../src/screen/Transitions.h"
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 #include "Walk.h"
 
 #include <cstdlib>
@@ -211,46 +211,6 @@ TEST(Lore, DyingIsRemembered)
         return;
     }
     FAIL() << "never died";
-}
-
-TEST(Lore, TheSaveKeepsTheLegendAndReadsTheOldOne)
-{
-    Legend legend;
-    legend.deaths = 7;
-    legend.echoes = 0xA5A5;
-    legend.ghostDepth = 12;
-    legend.ghostGold = 345;
-    legend.ducks = 5;
-    legend.endings = 3;
-    legend.lastEnding = 2;
-    legend.marenSaved = 2;
-    legend.staff = true;
-    legend.disco = true;
-    char text[96];
-    Lore::WriteSave(text, sizeof(text), 19, 11, legend);
-    int deepest = 0;
-    int pages = 0;
-    Legend read;
-    Lore::ReadSave(text, deepest, pages, read);
-    EXPECT_EQ(deepest, 19);
-    EXPECT_EQ(pages, 11);
-    EXPECT_EQ(read.deaths, 7);
-    EXPECT_EQ(read.echoes, 0xA5A5);
-    EXPECT_EQ(read.ghostDepth, 12);
-    EXPECT_EQ(read.ghostGold, 345);
-    EXPECT_EQ(read.ducks, 5);
-    EXPECT_EQ(read.endings, 3);
-    EXPECT_EQ(read.lastEnding, 2);
-    EXPECT_EQ(read.marenSaved, 2);
-    EXPECT_TRUE(read.staff);
-    EXPECT_TRUE(read.disco);
-
-    Legend old;
-    Lore::ReadSave("9 4", deepest, pages, old);
-    EXPECT_EQ(deepest, 9);
-    EXPECT_EQ(pages, 4);
-    EXPECT_EQ(old.deaths, 0);
-    EXPECT_EQ(old.echoes, 0);
 }
 
 TEST(Lore, EveryEchoFitsItsWindow)

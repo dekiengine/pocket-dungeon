@@ -9,6 +9,7 @@
 // or an interrupt: the sounds asked for wait in a small ring that one side
 // only writes and the other only reads.
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 
@@ -18,7 +19,8 @@ namespace Dungeon::Chip
 enum class Sfx : uint8_t
 {
     Step,
-    Bump,  // a wall, or nothing to do
+    // a wall, or nothing to do
+    Bump,
     Hit,
     Critical,
     Miss,
@@ -26,15 +28,18 @@ enum class Sfx : uint8_t
     Kill,
     Pickup,
     Coin,
-    Unwrap,  // something shut, coming open
-    Reveal,  // what was in it
+    // something shut, coming open
+    Unwrap,
+    // what was in it
+    Reveal,
     Smash,
     LevelUp,
     Door,
     Stairs,
     Fall,
     Echo,
-    Talk,  // a letter of someone speaking
+    // a letter of someone speaking
+    Talk,
     MenuMove,
     MenuSelect,
     MenuClose,
@@ -42,14 +47,17 @@ enum class Sfx : uint8_t
     Trap,
     Drink,
     Eat,
-    Chime,  // a prayer, a blessing
+    // a prayer, a blessing
+    Chime,
     Dig,
     Lock,
-    Scrape,  // a blade on a stone
+    // a blade on a stone
+    Scrape,
     Buy,
     Error,
     Heal,
-    Warp,  // the floor folding
+    // the floor folding
+    Warp,
     Bell,
     Roar,
     Home,
@@ -59,10 +67,14 @@ enum class Sfx : uint8_t
     Wind,
     Crackle,
     Birds,
-    Swing,    // a weapon through the air
-    Clang,    // on stone that does not give
-    Crack,    // on a wall that does
-    Crumble,  // and the wall coming down
+    // a weapon through the air
+    Swing,
+    // on stone that does not give
+    Clang,
+    // on a wall that does
+    Crack,
+    // and the wall coming down
+    Crumble,
     Stumble,
 };
 constexpr int kSounds = static_cast<int>(Sfx::Stumble) + 1;
@@ -73,6 +85,8 @@ enum class Music : uint8_t
     None,
     Title,
 };
+
+struct Note;
 
 class Player
 {
@@ -101,31 +115,42 @@ public:
 private:
     struct Voice
     {
-        const struct Note* note = nullptr;  // the note sounding, null: silent
-        uint8_t left = 0;                   // notes of its sound after this one
+        // the note sounding, null: silent
+        const Note* note = nullptr;
+        // notes of its sound after this one
+        uint8_t left = 0;
         uint32_t phase = 0;
-        uint32_t step = 0;        // phase a sample, for the pitch now
-        int32_t samplesLeft = 0;  // of this note
-        int32_t samples = 1;      // this note's length
-        uint16_t noise = 0x4A3D;  // the noise's shift register
-        int16_t last = 0;         // the noise's level until it steps again
-        uint8_t order = 0;        // when it started: the oldest is taken first
+        // phase a sample, for the pitch now
+        uint32_t step = 0;
+        // of this note
+        int32_t samplesLeft = 0;
+        // this note's length
+        int32_t samples = 1;
+        // the noise's shift register
+        uint16_t noise = 0x4A3D;
+        // the noise's level until it steps again
+        int16_t last = 0;
+        // when it started: the oldest is taken first
+        uint8_t order = 0;
         // A tune's part: its first note and how many, to go round again.
-        const struct Note* first = nullptr;
+        const Note* first = nullptr;
         uint8_t count = 0;
     };
     static constexpr int kTuneVoices = 2;
 
     static constexpr int kPending = 8;
-    std::atomic<uint8_t> m_Asked{ 0 };  // written by Play
-    std::atomic<uint8_t> m_Taken{ 0 };  // written by Render
-    uint8_t m_Pending[kPending] = {};
+    // written by Play
+    std::atomic<uint8_t> m_Asked{ 0 };
+    // written by Render
+    std::atomic<uint8_t> m_Taken{ 0 };
+    std::array<uint8_t, kPending> m_Pending{};
     std::atomic<int> m_Volume{ 50 };
-    Voice m_Voices[kVoices];
+    std::array<Voice, kVoices> m_Voices;
     uint8_t m_Order = 0;
     std::atomic<uint8_t> m_TuneAsked{ 0 };
-    uint8_t m_TunePlaying = 0;  // Render's
-    Voice m_TuneVoices[kTuneVoices];
+    // Render's
+    uint8_t m_TunePlaying = 0;
+    std::array<Voice, kTuneVoices> m_TuneVoices;
 
     void StartTune(Music music, int sampleRate, uint32_t turnPerHz);
     static void RenderVoice(Voice& voice, int16_t* out, int frames, int sampleRate, int volume, uint32_t turnPerHz);
@@ -134,4 +159,4 @@ private:
     static void Tune(Voice& voice, int hz, uint32_t turnPerHz);
 };
 
-}  // namespace Dungeon::Chip
+}

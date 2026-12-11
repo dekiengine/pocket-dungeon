@@ -1,10 +1,19 @@
-#include "Village.h"
+#include "world/Village.h"
+
+#include <algorithm>
+#include <array>
 
 namespace Dungeon::Village
 {
 
 namespace
 {
+
+// Floors to each place of the dungeon, and so to each material.
+constexpr int kFloorsAPlace = 5;
+// How deep in shadow, in eighths of the way to dark.
+constexpr int kAlleyGloom = 7;
+constexpr int kYardGloom = 4;
 
 // The square: tiles x 8..16, y 6..12, houses round it: room to walk about
 // in, every front still a few steps away.
@@ -15,18 +24,18 @@ constexpr Room kPlaza{ 8, 6, 9, 7 };
 constexpr Room kAlley{ 2, 9, 6, 1 };
 constexpr Room kAlleyNorth{ 3, 4, 1, 5 };
 constexpr Room kYard{ 2, 2, 4, 2 };
-constexpr Room kPlaces[4] = { kPlaza, kAlley, kAlleyNorth, kYard };
+constexpr std::array kPlaces = { kPlaza, kAlley, kAlleyNorth, kYard };
 
-constexpr const char* kFenceLines[4] = {
+constexpr std::array kFenceLines = {
     "Ulf: I sell what the dead dropped. Do not ask how.",
     "Ulf: Go deeper and I will have more to sell.",
     "Ulf: The council buys from me too. At night.",
     "Ulf: My brother went down that well. I sell his boots.",
 };
 // For one of each: moss, bone, shell, ore.
-constexpr int kMaterialPrices[kMaterials] = { 25, 45, 70, 100 };
-constexpr Cell kStoneCells[kStones] = { { 2, 2 }, { 4, 2 }, { 5, 2 } };
-constexpr const char* kStoneLines[kStones] = {
+constexpr std::array<int, kMaterials> kMaterialPrices = { 25, 45, 70, 100 };
+constexpr std::array<Cell, kStones> kStoneCells = { { { 2, 2 }, { 4, 2 }, { 5, 2 } } };
+constexpr std::array<const char*, kStones> kStoneLines = {
     "\"Sten, foreman. No body lies under this.\"",
     "\"For the two hundred. The council paid for the stone.\"",
     "\"Astrid, six. Her mother still leaves bread.\"",
@@ -34,15 +43,16 @@ constexpr const char* kStoneLines[kStones] = {
 
 // Three fronts on the north side, three on the south, two houses between
 // each.
-constexpr Cell kBuildingCells[kBuildings] = { { 9, 5 }, { 12, 5 }, { 15, 5 }, { 9, 13 }, { 12, 13 }, { 15, 13 } };
-
-constexpr const char* kNames[kBuildings] = {
-    "Blacksmith", "Apothecary", "Tavern", "Wizard tower", "Bank", "Mine lift"
+constexpr std::array<Cell, kBuildings> kBuildingCells = {
+    { { 9, 5 }, { 12, 5 }, { 15, 5 }, { 9, 13 }, { 12, 13 }, { 15, 13 } }
 };
-constexpr const char* kMaterialNames[kMaterials] = { "moss", "bone", "shell", "ore" };
+
+constexpr std::array<const char*, kBuildings> kNames = { "Blacksmith",   "Apothecary", "Tavern",
+                                                         "Wizard tower", "Bank",       "Mine lift" };
+constexpr std::array<const char*, kMaterials> kMaterialNames = { "moss", "bone", "shell", "ore" };
 
 // What each level does: level 0 is the ruin.
-constexpr const char* kEffects[kBuildings][kMaxLevel + 1] = {
+constexpr std::array<std::array<const char*, kMaxLevel + 1>, kBuildings> kEffects = { {
     { "Ruined. Build it to start with Atk +1.", "Start with Atk +1", "Start with Atk +2, Def +1",
       "Start with Atk +3, Def +2" },
     { "Ruined. Build it to start with 2 potions.", "Start with 2 potions", "Start with 3 potions",
@@ -52,23 +62,29 @@ constexpr const char* kEffects[kBuildings][kMaxLevel + 1] = {
     { "You keep half your gold on death", "You keep 65% of your gold on death", "You keep 80% of your gold on death",
       "You keep all your gold on death" },
     { "Ruined. Build it to start at B6.", "Rides down to B6", "Rides down to B11", "Rides down to B16" },
-};
+} };
 
 // Gold and material for levels 1, 2 and 3.
-constexpr Cost kCosts[kBuildings][kMaxLevel] = {
-    { { 50, 0, 3 }, { 150, 1, 4 }, { 350, 3, 5 } },   // blacksmith: moss, bone, ore
-    { { 40, 0, 3 }, { 120, 2, 4 }, { 300, 1, 5 } },   // apothecary: moss, shell, bone
-    { { 40, 0, 2 }, { 120, 1, 4 }, { 300, 2, 5 } },   // tavern: moss, bone, shell
-    { { 60, 0, 3 }, { 160, 2, 4 }, { 350, 3, 5 } },   // tower: moss, shell, ore
-    { { 80, 1, 2 }, { 200, 2, 4 }, { 400, 3, 5 } },   // bank: bone, shell, ore
-    { { 100, 1, 3 }, { 250, 2, 4 }, { 500, 3, 5 } },  // lift: bone, shell, ore
-};
+constexpr std::array<std::array<Cost, kMaxLevel>, kBuildings> kCosts = { {
+    // blacksmith: moss, bone, ore
+    { { { 50, 0, 3 }, { 150, 1, 4 }, { 350, 3, 5 } } },
+    // apothecary: moss, shell, bone
+    { { { 40, 0, 3 }, { 120, 2, 4 }, { 300, 1, 5 } } },
+    // tavern: moss, bone, shell
+    { { { 40, 0, 2 }, { 120, 1, 4 }, { 300, 2, 5 } } },
+    // tower: moss, shell, ore
+    { { { 60, 0, 3 }, { 160, 2, 4 }, { 350, 3, 5 } } },
+    // bank: bone, shell, ore
+    { { { 80, 1, 2 }, { 200, 2, 4 }, { 400, 3, 5 } } },
+    // lift: bone, shell, ore
+    { { { 100, 1, 3 }, { 250, 2, 4 }, { 500, 3, 5 } } },
+} };
 
-constexpr const char* kVillagerNames[kVillagers] = { "Old Hilde", "Leif" };
-constexpr const char* kVillagerAbout[kVillagers] = { "Old enough to remember the door.",
-                                                     "Too young to be afraid. Yet." };
+constexpr std::array<const char*, kVillagers> kVillagerNames = { "Old Hilde", "Leif" };
+constexpr std::array<const char*, kVillagers> kVillagerAbout = { "Old enough to remember the door.",
+                                                                 "Too young to be afraid. Yet." };
 constexpr int kLines = 6;
-constexpr const char* kVillagerLines[kVillagers][kLines] = {
+constexpr std::array<std::array<const char*, kLines>, kVillagers> kVillagerLines = { {
     { "Hilde: Moss first. Then bone. Then what lies deeper.", "Hilde: Bring the gold home. The fallen keep only half.",
       "Hilde: Build the bank. Coin under a bed draws shades.",
       "Hilde: My mother whispered names to the frogs. We all did.",
@@ -79,7 +95,7 @@ constexpr const char* kVillagerLines[kVillagers][kLines] = {
       "Leif: Gran says the Keeper had a name. Nobody knows it.",
       "Leif: With nothing hunting you, you can walk back up.",
       "Leif: The books down there teach things. Torvald can't read." },
-};
+} };
 
 // Inside a building: a room of 5 by 3, the door in the middle of the near
 // wall, the keeper at the back, two steps in.
@@ -97,18 +113,18 @@ constexpr uint8_t kBedroll = 17;
 constexpr uint8_t kLockedChest = 18;
 
 // Along the side walls, facing into the room; the middle stays clear.
-constexpr Furnishing kFurnishings[kBuildings][kMaxFurnishings] = {
-    { { { 9, 9 }, kAnvil, 0 }, { { 13, 9 }, kRack, 2 } },
-    { { { 9, 9 }, kBrazier, 0 }, { { 13, 9 }, kBookshelf, 2 }, { { 9, 10 }, kMushrooms, 0 } },
-    { { { 9, 9 }, kBarrel, 0 }, { { 9, 10 }, kBarrel, 0 }, { { 13, 10 }, kBedroll, 2 } },
-    { { { 9, 9 }, kBookshelf, 0 }, { { 13, 9 }, kBookshelf, 2 }, { { 9, 10 }, kCandles, 0 } },
-    { { { 9, 9 }, kLockedChest, 0 }, { { 13, 9 }, kLockedChest, 2 } },
+constexpr std::array<std::array<Furnishing, kMaxFurnishings>, kBuildings> kFurnishings = { {
+    { { { { 9, 9 }, kAnvil, 0 }, { { 13, 9 }, kRack, 2 } } },
+    { { { { 9, 9 }, kBrazier, 0 }, { { 13, 9 }, kBookshelf, 2 }, { { 9, 10 }, kMushrooms, 0 } } },
+    { { { { 9, 9 }, kBarrel, 0 }, { { 9, 10 }, kBarrel, 0 }, { { 13, 10 }, kBedroll, 2 } } },
+    { { { { 9, 9 }, kBookshelf, 0 }, { { 13, 9 }, kBookshelf, 2 }, { { 9, 10 }, kCandles, 0 } } },
+    { { { { 9, 9 }, kLockedChest, 0 }, { { 13, 9 }, kLockedChest, 2 } } },
     {},
-};
-constexpr int kFurnishingCounts[kBuildings] = { 2, 3, 3, 3, 2, 0 };
+} };
+constexpr std::array<int, kBuildings> kFurnishingCounts = { 2, 3, 3, 3, 2, 0 };
 
-constexpr const char* kKeeperNames[kBuildings] = { "Torvald", "Ingrid", "Gunnar", "Asgeir", "Runa", "" };
-constexpr const char* kKeeperAbout[kBuildings] = {
+constexpr std::array<const char*, kBuildings> kKeeperNames = { "Torvald", "Ingrid", "Gunnar", "Asgeir", "Runa", "" };
+constexpr std::array<const char*, kBuildings> kKeeperAbout = {
     "The smith. His father forged the door.",
     "Herbs for fever. Forty years late.",
     "Pours drinks. Hears everything.",
@@ -117,7 +133,7 @@ constexpr const char* kKeeperAbout[kBuildings] = {
     "",
 };
 constexpr int kKeeperLines = 4;
-constexpr const char* kKeeperLineText[kBuildings][kKeeperLines] = {
+constexpr std::array<std::array<const char*, kKeeperLines>, kBuildings> kKeeperLineText = { {
     { "Torvald: A dull blade gets men killed. Keep it keen.",
       "Torvald: Foundry ore makes the best steel. Bring me some.",
       "Torvald: A hammer opens a cracked wall. So I am told.",
@@ -133,9 +149,15 @@ constexpr const char* kKeeperLineText[kBuildings][kKeeperLines] = {
     { "Runa: Gold in the bank stays in the bank.", "Runa: Your shade keeps what I do not.",
       "Runa: Gems and goblets? Puddle buys those.", "Runa: The baron's ledgers are below. I want them back." },
     { "", "", "", "" },
-};
+} };
 
-}  // namespace
+// `index` taken round and round `count`, negative ones too.
+constexpr int Wrap(int index, int count)
+{
+    return ((index % count) + count) % count;
+}
+
+}
 
 const char* BuildingName(int building)
 {
@@ -153,7 +175,7 @@ const char* Effect(int building, int level)
     {
         return "";
     }
-    return kEffects[building][level < 0 ? 0 : (level > kMaxLevel ? kMaxLevel : level)];
+    return kEffects[building][std::clamp(level, 0, kMaxLevel)];
 }
 
 Cost UpgradeCost(int building, int nextLevel)
@@ -175,24 +197,24 @@ int BossNeeded(int building, int nextLevel)
 
 int LiftDepth(int level)
 {
-    return 1 + 5 * (level < 0 ? 0 : (level > kMaxLevel ? kMaxLevel : level));
+    return 1 + kFloorsAPlace * std::clamp(level, 0, kMaxLevel);
 }
 
 int KeptOnDeath(int level)
 {
-    constexpr int kKept[kMaxLevel + 1] = { 50, 65, 80, 100 };
-    return kKept[level < 0 ? 0 : (level > kMaxLevel ? kMaxLevel : level)];
+    static constexpr std::array<int, kMaxLevel + 1> kKept = { 50, 65, 80, 100 };
+    return kKept[std::clamp(level, 0, kMaxLevel)];
 }
 
 void BuildMap(DungeonMap& map)
 {
-    map.BuildPlaces(kPlaces, 4, StartCell(), WellCell());
+    map.BuildPlaces(kPlaces, StartCell(), WellCell());
 }
 
 int Gloom(Cell c)
 {
     const auto of = [](Cell at)
-    { return kAlley.Contains(at) || kAlleyNorth.Contains(at) ? 7 : (kYard.Contains(at) ? 4 : 0); };
+    { return kAlley.Contains(at) || kAlleyNorth.Contains(at) ? kAlleyGloom : (kYard.Contains(at) ? kYardGloom : 0); };
     if (of(c) != 0 || kPlaza.Contains(c))
     {
         return of(c);
@@ -205,7 +227,7 @@ int Gloom(Cell c)
         for (int dx = -1; dx <= 1; ++dx)
         {
             const int beside = of({ c.x + dx, c.y + dy });
-            deepest = beside > deepest ? beside : deepest;
+            deepest = std::max(beside, deepest);
         }
     }
     return deepest;
@@ -228,7 +250,7 @@ const char* FenceAbout()
 
 const char* FenceLine(int index)
 {
-    return kFenceLines[((index % 4) + 4) % 4];
+    return kFenceLines[Wrap(index, static_cast<int>(kFenceLines.size()))];
 }
 
 int MaterialPrice(int material)
@@ -238,7 +260,8 @@ int MaterialPrice(int material)
 
 int MaterialDepth(int material)
 {
-    return material > 0 ? material * 5 + 1 : 1;  // the first floor of its place
+    // the first floor of its place
+    return material > 0 ? material * kFloorsAPlace + 1 : 1;
 }
 
 Cell StoneCell(int stone)
@@ -265,7 +288,8 @@ Furnishing Dressing(int i)
 
 Cell BoardCell()
 {
-    return { 10, 6 };  // straight ahead from where a visit starts
+    // straight ahead from where a visit starts
+    return { 10, 6 };
 }
 
 Cell StartCell()
@@ -275,7 +299,8 @@ Cell StartCell()
 
 int StartFacing()
 {
-    return 3;  // north, at the well and the first buildings
+    // north, at the well and the first buildings
+    return 3;
 }
 
 Cell WellCell()
@@ -285,7 +310,8 @@ Cell WellCell()
 
 Cell LiftCell()
 {
-    return { 15, 11 };  // two steps out from the lift's door
+    // two steps out from the lift's door
+    return { 15, 11 };
 }
 
 Cell BarrelCell(int i)
@@ -314,7 +340,7 @@ const char* VillagerLine(int villager, int index)
     {
         return "";
     }
-    return kVillagerLines[villager][((index % kLines) + kLines) % kLines];
+    return kVillagerLines[villager][Wrap(index, kLines)];
 }
 
 Cell BuildingCell(int building)
@@ -352,7 +378,8 @@ Cell InteriorStart()
 
 int InteriorFacing()
 {
-    return 3;  // north, at the keeper
+    // north, at the keeper
+    return 3;
 }
 
 Cell InteriorDoor()
@@ -383,7 +410,7 @@ int Furnish(int building, const Furnishing*& out)
         out = nullptr;
         return 0;
     }
-    out = kFurnishings[building];
+    out = kFurnishings[building].data();
     return kFurnishingCounts[building];
 }
 
@@ -403,7 +430,7 @@ const char* KeeperLine(int building, int index)
     {
         return "";
     }
-    return kKeeperLineText[building][((index % kKeeperLines) + kKeeperLines) % kKeeperLines];
+    return kKeeperLineText[building][Wrap(index, kKeeperLines)];
 }
 
-}  // namespace Dungeon::Village
+}

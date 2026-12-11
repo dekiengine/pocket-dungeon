@@ -1,10 +1,15 @@
-#include "ViewEffects.h"
+#include "screen/ViewEffects.h"
 
-#include "../Hot.h"
-#include "../render/PixelText.h"
-#include "../render/SmoothText.h"
+#include "common/Hot.h"
+#include "render/PixelText.h"
+#include "render/SmoothText.h"
 
-#include <cstdio>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdlib>
+#include <span>
+#include <string_view>
 
 namespace Dungeon
 {
@@ -15,7 +20,7 @@ namespace
 using SmoothText::Rgb;
 
 // Sparks glow: drawn unshaded.
-constexpr uint16_t kSparkPalette[3] = { kTransparent, Rgb(255, 196, 90), Rgb(255, 250, 220) };
+constexpr std::array<uint16_t, 3> kSparkPalette = { kTransparent, Rgb(255, 196, 90), Rgb(255, 250, 220) };
 constexpr uint16_t kHitColour = 0xFFFF;
 constexpr uint16_t kHurtNumber = Rgb(255, 84, 104);
 constexpr uint16_t kHealColour = Rgb(110, 240, 140);
@@ -27,9 +32,10 @@ constexpr uint16_t kHurtColour = Rgb(200, 0, 24);
 constexpr uint16_t kCoinColour = Rgb(255, 198, 40);
 constexpr uint16_t kCoinDark = Rgb(176, 112, 10);
 // A critical's number and LEVEL UP!, top row to bottom: white-hot to orange.
-constexpr uint16_t kGoldGradient[10] = { Rgb(255, 255, 236), Rgb(255, 248, 170), Rgb(255, 236, 110), Rgb(255, 220, 60),
-                                         Rgb(255, 200, 30),  Rgb(255, 176, 20),  Rgb(250, 148, 16),  Rgb(240, 120, 12),
-                                         Rgb(220, 92, 10),   Rgb(190, 66, 8) };
+constexpr std::array<uint16_t, 10> kGoldGradient = { Rgb(255, 255, 236), Rgb(255, 248, 170), Rgb(255, 236, 110),
+                                                     Rgb(255, 220, 60),  Rgb(255, 200, 30),  Rgb(255, 176, 20),
+                                                     Rgb(250, 148, 16),  Rgb(240, 120, 12),  Rgb(220, 92, 10),
+                                                     Rgb(190, 66, 8) };
 constexpr int kPopupMs = 800;
 constexpr int kPrizeMs = 1300;
 constexpr int kSlashMs = 150;
@@ -74,28 +80,24 @@ Fix Centre(int cell)
     return (cell << kFixShift) + kFixOne / 2;
 }
 
-}  // namespace
+char Capital(char c)
+{
+    return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+}
+
+}
 
 int ViewEffects::Random(int range)
 {
     m_Seed = m_Seed * 1103515245u + 12345u;
-    return static_cast<int>((m_Seed >> 8) % static_cast<uint32_t>(range > 0 ? range : 1));
+    return static_cast<int>((m_Seed >> 8) % static_cast<uint32_t>(std::max(range, 1)));
 }
 
 void ViewEffects::Reset(CrawlerGame& game)
 {
-    for (Popup& p : m_Popups)
-    {
-        p = Popup{};
-    }
-    for (Bit& b : m_Bits)
-    {
-        b = Bit{};
-    }
-    for (Coin& c : m_Coins)
-    {
-        c = Coin{};
-    }
+    m_Popups.fill(Popup{});
+    m_Bits.fill(Bit{});
+    m_Coins.fill(Coin{});
     m_Prize = Prize{};
     m_LastResult = game.GetResultCount();
     m_HitStopMs = 0;
@@ -103,21 +105,22 @@ void ViewEffects::Reset(CrawlerGame& game)
     m_HurtMs = 0;
     m_LevelMs = 0;
     m_SlashMs = 0;
-    m_LastHp = -1;  // read afresh on the next update
-    Event discard[CrawlerGame::kMaxEvents];
-    game.TakeEvents(discard, CrawlerGame::kMaxEvents);
+    // read afresh on the next update
+    m_LastHp = -1;
+    std::array<Event, CrawlerGame::kMaxEvents> discard;
+    game.TakeEvents(discard.data(), CrawlerGame::kMaxEvents);
 }
 
 int ViewEffects::GameMs(int ms)
 {
     const int moved = m_HitStopMs > 0 ? 0 : ms;
-    m_HitStopMs = m_HitStopMs > ms ? m_HitStopMs - ms : 0;
+    m_HitStopMs = std::max(m_HitStopMs - ms, 0);
     return moved;
 }
 
 void ViewEffects::Kick(int ms, int rows)
 {
-    m_KickMs = m_KickMs > ms ? m_KickMs : ms;
+    m_KickMs = std::max(m_KickMs, ms);
     m_KickRows = m_KickRows > rows && m_KickMs > 0 ? m_KickRows : rows;
 }
 
@@ -132,7 +135,7 @@ int ViewEffects::Kick() const
     return (m_KickMs / 30) % 2 == 0 ? rows : -rows;
 }
 
-ViewEffects::Popup& ViewEffects::AddPopup(const char* text, uint16_t colour, int scale, bool world, Fix x, Fix y,
+ViewEffects::Popup& ViewEffects::AddPopup(std::string_view text, uint16_t colour, int scale, bool world, Fix x, Fix y,
                                           int screenX, int screenY)
 {
     // A free one, or else the one nearest its end.
@@ -147,7 +150,7 @@ ViewEffects::Popup& ViewEffects::AddPopup(const char* text, uint16_t colour, int
         slot = p.ms < slot->ms ? &p : slot;
     }
     *slot = Popup{};
-    std::snprintf(slot->text, sizeof(slot->text), "%s", text);
+    slot->text.Assign(text);
     slot->colour = colour;
     slot->scale = static_cast<uint8_t>(scale);
     slot->world = world;
@@ -159,7 +162,7 @@ ViewEffects::Popup& ViewEffects::AddPopup(const char* text, uint16_t colour, int
     return *slot;
 }
 
-void ViewEffects::AddBits(Fix x, Fix y, Fix height, int count, int kind, int speed)
+void ViewEffects::AddBits(Fix x, Fix y, Fix height, int count, BitKind kind, int speed)
 {
     for (Bit& b : m_Bits)
     {
@@ -182,8 +185,8 @@ void ViewEffects::AddBits(Fix x, Fix y, Fix height, int count, int kind, int spe
         b.vx = Times(Raycaster::Cos(angle), v);
         b.vy = Times(Raycaster::Sin(angle), v);
         b.vz = kFixOne * (60 + Random(110)) / 100;
-        b.kind = static_cast<uint8_t>(kind);
-        b.ms = static_cast<int16_t>(kind == 0 ? 280 + Random(200) : 600 + Random(350));
+        b.kind = kind;
+        b.ms = static_cast<int16_t>(kind == BitKind::Spark ? 280 + Random(200) : 600 + Random(350));
     }
 }
 
@@ -229,24 +232,21 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
     game.GetView(heroX, heroY, angle);
 
     // What happened in the world: numbers, sparks, goo, a moment's freeze.
-    Event events[CrawlerGame::kMaxEvents];
-    const int eventCount = game.TakeEvents(events, CrawlerGame::kMaxEvents);
-    for (uint8_t& heard : m_Heard)
+    std::array<Event, CrawlerGame::kMaxEvents> events;
+    const int eventCount = game.TakeEvents(events.data(), CrawlerGame::kMaxEvents);
+    const std::span<const Event> taken = std::span(events).first(static_cast<std::size_t>(eventCount));
+    m_Heard.fill(0);
+    for (const Event& e : taken)
     {
-        heard = 0;
-    }
-    for (int i = 0; i < eventCount; ++i)
-    {
-        const int kind = static_cast<int>(events[i].kind);
+        const int kind = static_cast<int>(e.kind);
         m_Heard[kind < kEventKinds ? kind : 0] += 1;
     }
     bool killed = false;
     Fix killX = 0;
     Fix killY = 0;
-    char text[12];
-    for (int i = 0; i < eventCount; ++i)
+    FixedString<12> text;
+    for (const Event& e : taken)
     {
-        const Event& e = events[i];
         const Fix ex = Centre(e.at.x);
         const Fix ey = Centre(e.at.y);
         // Sparks fly off its front, the side the blow came from.
@@ -255,24 +255,24 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
         switch (e.kind)
         {
             case EventKind::Hit:
-                std::snprintf(text, sizeof(text), "%d", e.amount);
+                text.Compose(e.amount);
                 AddPopup(text, kHitColour, 2, true, ex, ey, 0, 0);
-                AddBits(frontX, frontY, kFixOne * 45 / 100, 5, 0, 160);
-                m_HitStopMs = m_HitStopMs > 45 ? m_HitStopMs : 45;
+                AddBits(frontX, frontY, kFixOne * 45 / 100, 5, BitKind::Spark, 160);
+                m_HitStopMs = std::max(m_HitStopMs, 45);
                 Kick(80, 2);
                 break;
             case EventKind::Critical:
-                std::snprintf(text, sizeof(text), "%d!", e.amount);
+                text.Compose(e.amount, '!');
                 AddPopup(text, 0, 3, true, ex, ey, 0, 0);
-                AddBits(frontX, frontY, kFixOne * 45 / 100, 10, 0, 240);
+                AddBits(frontX, frontY, kFixOne * 45 / 100, 10, BitKind::Spark, 240);
                 m_HitStopMs = 95;
                 Kick(180, 5);
                 break;
             case EventKind::Miss: AddPopup("MISS", kMissColour, 2, true, ex, ey, 0, 0); break;
             case EventKind::Kill:
                 SetGoo(textures.monsters[static_cast<int>(e.monster)]);
-                AddBits(ex, ey, kFixOne * 35 / 100, 12, 1, 200);
-                m_HitStopMs = m_HitStopMs > 80 ? m_HitStopMs : 80;
+                AddBits(ex, ey, kFixOne * 35 / 100, 12, BitKind::Goo, 200);
+                m_HitStopMs = std::max(m_HitStopMs, 80);
                 Kick(150, 4);
                 killed = true;
                 killX = ex;
@@ -283,16 +283,17 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
                 {
                     SetGoo(textures.props[e.prop]);
                 }
-                AddBits(ex, ey, kFixOne * 25 / 100, 14, 1, 230);
-                m_HitStopMs = m_HitStopMs > 50 ? m_HitStopMs : 50;
+                AddBits(ex, ey, kFixOne * 25 / 100, 14, BitKind::Goo, 230);
+                m_HitStopMs = std::max(m_HitStopMs, 50);
                 Kick(130, 3);
                 break;
             case EventKind::Chip:
                 // Stone off the wall ahead, from just in front of its face,
                 // in the wall's own colour.
                 SetGoo(textures.rubble, Rgb(128, 124, 116));
-                AddBits(ex + (heroX - ex) * 6 / 10, ey + (heroY - ey) * 6 / 10, kFixOne * 50 / 100, 9, 1, 170);
-                m_HitStopMs = m_HitStopMs > 40 ? m_HitStopMs : 40;
+                AddBits(ex + (heroX - ex) * 6 / 10, ey + (heroY - ey) * 6 / 10, kFixOne * 50 / 100, 9, BitKind::Goo,
+                        170);
+                m_HitStopMs = std::max(m_HitStopMs, 40);
                 Kick(110, 3);
                 break;
         }
@@ -308,11 +309,10 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
         {
             m_Prize.icon = textures.items[item];
             m_Prize.ms = kPrizeMs;
-            std::snprintf(m_Prize.text, sizeof(m_Prize.text), "%s!",
-                          CrawlerGame::ItemName(static_cast<ItemKind>(item)));
-            for (char* c = m_Prize.text; *c != 0; ++c)
+            m_Prize.text.Compose(CrawlerGame::ItemName(static_cast<ItemKind>(item)), '!');
+            for (std::size_t i = 0; i < m_Prize.text.Length(); ++i)
             {
-                *c = *c >= 'a' && *c <= 'z' ? static_cast<char>(*c - 'a' + 'A') : *c;
+                m_Prize.text[i] = Capital(m_Prize.text[i]);
             }
         }
     }
@@ -336,20 +336,20 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
             // lingers on the bar a moment.
             m_HurtMs = kHurtMs;
             Kick(140, 4);
-            std::snprintf(text, sizeof(text), "-%d", m_LastHp - hp);
+            text.Compose('-', m_LastHp - hp);
             AddPopup(text, kHurtNumber, 2, false, 0, 0, m_Width / 2 - 70 + Random(30), m_Height - 60);
-            m_HpTrail = m_HpTrail > m_LastHp * 16 ? m_HpTrail : m_LastHp * 16;
+            m_HpTrail = std::max(m_HpTrail, m_LastHp * 16);
             m_HpTrailWaitMs = 420;
         }
         else if (hp > m_LastHp && level == m_LastLevel)
         {
-            std::snprintf(text, sizeof(text), "+%d", hp - m_LastHp);
+            text.Compose('+', hp - m_LastHp);
             AddPopup(text, kHealColour, 2, false, 0, 0, m_Width / 2 - 70, m_Height - 60);
         }
         if (gold > m_LastGold)
         {
             // Gold: coins thrown up, the amount, and the count rolls up.
-            std::snprintf(text, sizeof(text), "+%dG", gold - m_LastGold);
+            text.Compose('+', gold - m_LastGold, 'G');
             AddPopup(text, kGoldColour, 2, false, 0, 0, m_Width / 2 + 50, m_Height - 70);
             int coins = 4 + (gold - m_LastGold) / 3;
             for (Coin& c : m_Coins)
@@ -372,20 +372,22 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
         }
         else if (gold < m_LastGold)
         {
-            m_GoldShown = gold;  // spent: no counting down
+            // spent: no counting down
+            m_GoldShown = gold;
         }
         if (level > m_LastLevel)
         {
             m_LevelMs = kLevelUpMs;
-            AddBits(heroX + Raycaster::Cos(angle) * 3 / 4, heroY + Raycaster::Sin(angle) * 3 / 4, kFixOne / 4, 12, 0,
-                    260);
+            AddBits(heroX + Raycaster::Cos(angle) * 3 / 4, heroY + Raycaster::Sin(angle) * 3 / 4, kFixOne / 4, 12,
+                    BitKind::Spark, 260);
         }
         else if (xp > m_LastXp)
         {
-            std::snprintf(text, sizeof(text), "+%dXP", xp - m_LastXp);
+            text.Compose('+', xp - m_LastXp, "XP");
             if (killed)
             {
-                AddPopup(text, kXpColour, 2, true, killX, killY, 0, 0).above = 105;  // over the last blow's number
+                // over the last blow's number
+                AddPopup(text, kXpColour, 2, true, killX, killY, 0, 0).above = 105;
             }
             else
             {
@@ -414,8 +416,8 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
         else
         {
             const int drop = game.GetMaxHp() * 16 * ms / 700;
-            m_HpTrail -= drop > 1 ? drop : 1;
-            m_HpTrail = m_HpTrail > hp * 16 ? m_HpTrail : hp * 16;
+            m_HpTrail -= std::max(drop, 1);
+            m_HpTrail = std::max(m_HpTrail, hp * 16);
         }
     }
     m_GoldTickMs += ms;
@@ -425,10 +427,10 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
         if (m_GoldShown < gold)
         {
             const int step = (gold - m_GoldShown) / 6;
-            m_GoldShown += step > 1 ? step : 1;
+            m_GoldShown += std::max(step, 1);
         }
     }
-    m_GoldShown = m_GoldShown > gold ? gold : m_GoldShown;
+    m_GoldShown = std::min(m_GoldShown, gold);
 
     // A new swing of the sword: its streak, from alternate sides.
     const bool swinging = game.SwingProgress() >= 0;
@@ -440,16 +442,16 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
     m_WasSwinging = swinging;
 
     // Everything ages.
-    const auto down = [ms](int& value) { value = value > ms ? value - ms : 0; };
+    const auto down = [ms](int& value) { value = std::max(value - ms, 0); };
     down(m_KickMs);
     down(m_HurtMs);
     down(m_LevelMs);
     down(m_SlashMs);
     for (Popup& p : m_Popups)
     {
-        p.ms = static_cast<int16_t>(p.ms > ms ? p.ms - ms : 0);
+        p.ms = static_cast<int16_t>(std::max(p.ms - ms, 0));
     }
-    m_Prize.ms = static_cast<int16_t>(m_Prize.ms > ms ? m_Prize.ms - ms : 0);
+    m_Prize.ms = static_cast<int16_t>(std::max(m_Prize.ms - ms, 0));
     const Fix gravity = kFixOne * 5;
     for (Bit& b : m_Bits)
     {
@@ -457,7 +459,7 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
         {
             continue;
         }
-        b.ms = static_cast<int16_t>(b.ms > ms ? b.ms - ms : 0);
+        b.ms = static_cast<int16_t>(std::max(b.ms - ms, 0));
         b.vz -= gravity / 1000 * ms;
         b.x += b.vx / 1000 * ms;
         b.y += b.vy / 1000 * ms;
@@ -466,9 +468,10 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
         {
             // Sparks bounce and skid; goo splats and stays.
             b.height = 0;
-            b.vz = b.kind == 0 ? -b.vz / 3 : 0;
-            b.vx = b.kind == 0 ? b.vx / 2 : 0;
-            b.vy = b.kind == 0 ? b.vy / 2 : 0;
+            const bool spark = b.kind == BitKind::Spark;
+            b.vz = spark ? -b.vz / 3 : 0;
+            b.vx = spark ? b.vx / 2 : 0;
+            b.vy = spark ? b.vy / 2 : 0;
         }
     }
     for (Coin& c : m_Coins)
@@ -477,7 +480,7 @@ void ViewEffects::Update(CrawlerGame& game, const CrawlerTextures& textures, int
         {
             continue;
         }
-        c.ms = c.ms > ms ? c.ms - ms : 0;
+        c.ms = std::max(c.ms - ms, 0);
         c.vy += 1100 * 16 * ms / 1000;
         c.x += c.vx * ms / 1000;
         c.y += c.vy * ms / 1000;
@@ -537,11 +540,12 @@ int ViewEffects::AddBillboards(Billboard* out, int count, int max) const
         b.y = bit.y;
         b.texture = m_Dot;
         // Goo shrinks as it dries; a spark is gone in a flash.
-        const int size = bit.kind == 0 ? 5 : 4 + (bit.ms > 300 ? 4 : bit.ms / 75);
+        const int size = bit.kind == BitKind::Spark ? 5 : 4 + (bit.ms > 300 ? 4 : bit.ms / 75);
         b.scale = kFixOne * size / 100;
-        b.palette = bit.kind == 0 ? kSparkPalette : m_GooPalette;
+        b.palette = bit.kind == BitKind::Spark ? kSparkPalette.data() : m_GooPalette.data();
         b.lift = static_cast<Fix>((static_cast<int64_t>(bit.height) << kFixShift) / b.scale);
-        b.squash = bit.kind == 1 && bit.height == 0 ? kFixOne * 2 : kFixOne;  // a splat lies flat
+        // a splat lies flat
+        b.squash = bit.kind == BitKind::Goo && bit.height == 0 ? kFixOne * 2 : kFixOne;
     }
     return count;
 }
@@ -570,7 +574,7 @@ void ViewEffects::Place(const Raycaster& ray)
             }
             // Kept inside the view when what was hit is close and tall.
             p.drawX = static_cast<int16_t>(x);
-            p.drawY = static_cast<int16_t>(y > 18 ? y : 18);
+            p.drawY = static_cast<int16_t>(std::max(y, 18));
         }
         else
         {
@@ -590,20 +594,21 @@ DUNGEON_HOT void ViewEffects::DrawHurt(uint16_t* dst, int stride, int firstRow, 
     for (int i = 0; i < rowCount; ++i)
     {
         const int row = firstRow + i;
-        const int edgeY = row < m_Height - 1 - row ? row : m_Height - 1 - row;
+        const int edgeY = std::min(row, m_Height - 1 - row);
         uint16_t* out = dst + i * stride;
         for (int x = clipLeft; x < right; ++x)
         {
             if (edgeY >= kBand && x >= kBand && x < m_Width - kBand)
             {
-                x = m_Width - kBand;  // the middle untouched
+                // the middle untouched
+                x = m_Width - kBand;
                 if (x >= right)
                 {
                     break;
                 }
             }
-            const int edgeX = x < m_Width - 1 - x ? x : m_Width - 1 - x;
-            const int edge = edgeX < edgeY ? edgeX : edgeY;
+            const int edgeX = std::min(x, m_Width - 1 - x);
+            const int edge = std::min(edgeX, edgeY);
             if (edge < kBand)
             {
                 const int t = kBand - edge;
@@ -625,7 +630,8 @@ DUNGEON_HOT void ViewEffects::DrawSlash(uint16_t* dst, int stride, int firstRow,
     const int centreY = m_Height + 70;
     const int topRow = centreY - kRadius;
     const int run = m_Height - topRow;
-    const int head = topRow + run * age / 700;  // past the bottom before it ends
+    // past the bottom before it ends
+    const int head = topRow + run * age / 700;
     for (int i = 0; i < rowCount; ++i)
     {
         const int row = firstRow + i;
@@ -633,9 +639,10 @@ DUNGEON_HOT void ViewEffects::DrawSlash(uint16_t* dst, int stride, int firstRow,
         {
             continue;
         }
-        const int behind = head - row;  // 0 at the head
+        // 0 at the head
+        const int behind = head - row;
         const int along = (row - topRow) * 1024 / run;
-        const int middle = along < 512 ? along : 1024 - along;
+        const int middle = std::min(along, 1024 - along);
         const int thick = 3 + middle * 12 / 512 - behind * 5 / kTail;
         if (thick <= 0)
         {
@@ -647,12 +654,12 @@ DUNGEON_HOT void ViewEffects::DrawSlash(uint16_t* dst, int stride, int firstRow,
         const int x0 = m_SlashSide ? centreX + inner : centreX - outer;
         const int x1 = m_SlashSide ? centreX + outer : centreX - inner;
         const int strength = 240 - behind * 220 / kTail;
-        const int span = x1 - x0 > 0 ? x1 - x0 : 1;
+        const int span = std::max(x1 - x0, 1);
         uint16_t* out = dst + i * stride;
-        for (int x = x0 > clipLeft ? x0 : clipLeft; x < x1 && x < right; ++x)
+        for (int x = std::max(x0, clipLeft); x < x1 && x < right; ++x)
         {
             const int fromMiddle = 2 * (x - x0) - span;
-            const int core = 256 - (fromMiddle < 0 ? -fromMiddle : fromMiddle) * 200 / span;
+            const int core = 256 - std::abs(fromMiddle) * 200 / span;
             out[x] = SmoothText::Mix(out[x], kSlashColour, strength * core >> 8);
         }
     }
@@ -661,7 +668,7 @@ DUNGEON_HOT void ViewEffects::DrawSlash(uint16_t* dst, int stride, int firstRow,
 DUNGEON_HOT void ViewEffects::Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft,
                                    int clipRight) const
 {
-    const int right = clipRight < m_Width ? clipRight : m_Width;
+    const int right = std::min(clipRight, m_Width);
     if (m_HurtMs > 0)
     {
         DrawHurt(dst, stride, firstRow, rowCount, clipLeft, right);
@@ -695,8 +702,10 @@ DUNGEON_HOT void ViewEffects::Draw(uint16_t* dst, int stride, int firstRow, int 
         }
         const int x = c.x >> 4;
         const int y = c.y >> 4;
-        const int spin = Raycaster::Sin(c.ms * 3) >> 8;             // -256 .. 256
-        const int half = 1 + ((spin < 0 ? -spin : spin) * 5 >> 8);  // 1 .. 6
+        // -256 .. 256
+        const int spin = Raycaster::Sin(c.ms * 3) >> 8;
+        // 1 .. 6
+        const int half = 1 + (std::abs(spin) * 5 >> 8);
         const int round = half > 3 ? 5 : 1;
         // A dark rim, the gold face, a glint at its top left, and a dark
         // line down the middle when edge-on.
@@ -753,8 +762,9 @@ DUNGEON_HOT void ViewEffects::Draw(uint16_t* dst, int stride, int firstRow, int 
         if (age >= 120 && age < 620)
         {
             // Eight sparks, straight and slantwise, flying out and going.
-            constexpr int kWay[8][2] = { { 10, 0 },  { 7, 7 },   { 0, 10 },  { -7, 7 },
-                                         { -10, 0 }, { -7, -7 }, { 0, -10 }, { 7, -7 } };
+            static constexpr std::array<std::array<int, 2>, 8> kWay = {
+                { { 10, 0 }, { 7, 7 }, { 0, 10 }, { -7, 7 }, { -10, 0 }, { -7, -7 }, { 0, -10 }, { 7, -7 } }
+            };
             const int reach = 18 + (age - 120) * 26 / 500;
             const int big = age < 370 ? 2 : 1;
             for (const auto& way : kWay)
@@ -769,7 +779,7 @@ DUNGEON_HOT void ViewEffects::Draw(uint16_t* dst, int stride, int firstRow, int 
         {
             Style style;
             style.scale = age < 230 ? 3 : 2;
-            style.gradient = kGoldGradient;
+            style.gradient = kGoldGradient.data();
             style.outlined = true;
             style.outline = 0x0000;
             style.shadowed = true;
@@ -790,7 +800,7 @@ DUNGEON_HOT void ViewEffects::Draw(uint16_t* dst, int stride, int firstRow, int 
         Style style;
         style.scale = p.scale + (age < 90 ? 1 : 0) - (p.ms < 160 && p.scale > 1 ? 1 : 0);
         style.colour = p.colour != 0 ? p.colour : 0xFFFF;
-        style.gradient = p.colour == 0 ? kGoldGradient : nullptr;
+        style.gradient = p.colour == 0 ? kGoldGradient.data() : nullptr;
         style.outlined = true;
         style.outline = 0x0000;
         style.shadowed = true;
@@ -807,16 +817,16 @@ DUNGEON_HOT void ViewEffects::Draw(uint16_t* dst, int stride, int firstRow, int 
         const int age = kLevelUpMs - m_LevelMs;
         Style style;
         style.scale = age < 70 ? 6 : (age < 140 ? 5 : 4);
-        style.gradient = kGoldGradient;
+        style.gradient = kGoldGradient.data();
         style.outlined = true;
         style.outline = Rgb(60, 20, 0);
         style.shadowed = true;
         style.shadow = 0x0000;
-        const char* word = "LEVEL UP!";
+        constexpr std::string_view word = "LEVEL UP!";
         const int y = m_LevelMs < 300 ? 64 - (300 - m_LevelMs) / 6 : 64;
         PixelText::Draw(dst, stride, firstRow, rowCount, clipLeft, right,
                         (m_Width - PixelText::Width(word, style.scale)) / 2, y, word, style);
     }
 }
 
-}  // namespace Dungeon
+}

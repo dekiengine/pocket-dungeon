@@ -5,7 +5,7 @@
 //   secrets.ppm  the stairs hole, a cracked wall and a vault door
 // Not a test. Usage: MenuPreview <out folder>
 
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 #include "../src/screen/MenuPanel.h"
 #include "../src/render/Raycaster.h"
 #include "RayStorage.h"

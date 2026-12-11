@@ -1,9 +1,21 @@
-#include "DungeonMap.h"
+#include "world/DungeonMap.h"
 
 #include <cstdlib>
 
 namespace Dungeon
 {
+
+namespace
+{
+
+// The four neighbours of a tile, no diagonals.
+constexpr std::array<Cell, 4> kSteps = { { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } };
+
+// A hideout's room is two or three tiles a side.
+constexpr int kHideoutMin = 2;
+constexpr int kHideoutMax = 3;
+
+}
 
 uint32_t Random::Next()
 {
@@ -59,14 +71,14 @@ void DungeonMap::Open(Cell c)
 
 FloorLook DungeonMap::LookAt(Cell c) const
 {
-    return InBounds(c.x, c.y) ? static_cast<FloorLook>(m_Looks[c.y][c.x]) : FloorLook::Plain;
+    return InBounds(c.x, c.y) ? static_cast<FloorLook>(m_Looks[c.y * kMapWidth + c.x]) : FloorLook::Plain;
 }
 
 void DungeonMap::SetLook(Cell c, FloorLook look)
 {
     if (InBounds(c.x, c.y))
     {
-        m_Looks[c.y][c.x] = static_cast<uint8_t>(look);
+        m_Looks[c.y * kMapWidth + c.x] = static_cast<uint8_t>(look);
     }
 }
 
@@ -86,8 +98,8 @@ void DungeonMap::RevealAll()
 
 Cell DungeonMap::Step(Cell c, int dir)
 {
-    constexpr int kDx[4] = { 1, 0, -1, 0 };
-    constexpr int kDy[4] = { 0, 1, 0, -1 };
+    static constexpr std::array kDx = { 1, 0, -1, 0 };
+    static constexpr std::array kDy = { 0, 1, 0, -1 };
     return { c.x + kDx[dir & 3], c.y + kDy[dir & 3] };
 }
 
@@ -164,21 +176,25 @@ bool DungeonMap::PlaceImpossibleDoor(Random& random)
     switch (side)
     {
         case 0:
+            // top, heading south
             arrive = { hall.x + hall.w / 2, hall.y };
             arriveDir = 1;
-            break;  // top, heading south
+            break;
         case 1:
+            // bottom, north
             arrive = { hall.x + hall.w / 2, hall.y + hall.h - 1 };
             arriveDir = 3;
-            break;  // bottom, north
+            break;
         case 2:
+            // left, east
             arrive = { hall.x, hall.y + hall.h / 2 };
             arriveDir = 0;
-            break;  // left, east
+            break;
         default:
+            // right, west
             arrive = { hall.x + hall.w - 1, hall.y + hall.h / 2 };
             arriveDir = 2;
-            break;  // right, west
+            break;
     }
 
     // The doorframe: a doorway with a wall each side, standing in a room
@@ -190,7 +206,8 @@ bool DungeonMap::PlaceImpossibleDoor(Random& random)
     {
         const Room& room = m_Rooms[random.Range(1, m_RoomCount - 1)];
         const int dir = random.Range(0, 3);
-        const bool acrossX = dir == 1 || dir == 3;  // heading north/south: the frame runs along x
+        // heading north/south: the frame runs along x
+        const bool acrossX = dir == 1 || dir == 3;
         if ((acrossX && (room.w < 5 || room.h < 3)) || (!acrossX && (room.h < 5 || room.w < 3)))
         {
             continue;
@@ -240,11 +257,11 @@ bool DungeonMap::CarveHideout(Random& random, Hideout& out)
     for (int tries = 0; tries < 20; ++tries)
     {
         Room r;
-        if (!FindEmptyRoom(random, 2, 3, 2, 3, r))
+        if (!FindEmptyRoom(random, kHideoutMin, kHideoutMax, kHideoutMin, kHideoutMax, r))
         {
             return false;
         }
-        Cell ways[2 * (3 + 3)];
+        std::array<Cell, 2 * (kHideoutMax + kHideoutMax)> ways;
         int count = 0;
         const auto consider = [&](Cell entrance, int dx, int dy)
         {
@@ -348,30 +365,33 @@ void DungeonMap::BuildWalls()
     }
 }
 
-void DungeonMap::BuildPlaces(const Room* places, int count, Cell start, Cell stairs)
+void DungeonMap::Clear()
 {
-    for (int y = 0; y < kMapHeight; ++y)
+    for (std::array<Tile, kMapWidth>& row : m_Tiles)
     {
-        for (int x = 0; x < kMapWidth; ++x)
-        {
-            m_Tiles[y][x] = Tile::Void;
-            m_Seen[y][x] = 0;
-            m_Visible[y][x] = 0;
-            m_Looks[y][x] = 0;
-        }
+        row.fill(Tile::Void);
     }
+    m_Seen = {};
+    m_Visible = {};
+    m_Looks = {};
     m_Secret = Hideout{};
     m_Vault = Hideout{};
     m_Pocket = Hideout{};
-    for (Portal& p : m_Portals)
-    {
-        p = Portal{};
-    }
+    m_Portals.fill(Portal{});
+}
+
+void DungeonMap::BuildPlaces(std::span<const Room> places, Cell start, Cell stairs)
+{
+    Clear();
     m_RoomCount = 0;
-    for (int i = 0; i < count && i < kMaxRooms; ++i)
+    for (const Room& place : places)
     {
-        m_Rooms[m_RoomCount++] = places[i];
-        Carve(places[i]);
+        if (m_RoomCount == kMaxRooms)
+        {
+            break;
+        }
+        m_Rooms[m_RoomCount++] = place;
+        Carve(place);
     }
     BuildWalls();
     m_Start = start;
@@ -383,23 +403,7 @@ void DungeonMap::BuildPlaces(const Room* places, int count, Cell start, Cell sta
 void DungeonMap::Generate(uint32_t seed, int depth)
 {
     Random random(seed ^ (static_cast<uint32_t>(depth) * 0x9E3779B9u));
-    for (int y = 0; y < kMapHeight; ++y)
-    {
-        for (int x = 0; x < kMapWidth; ++x)
-        {
-            m_Tiles[y][x] = Tile::Void;
-            m_Seen[y][x] = 0;
-            m_Visible[y][x] = 0;
-            m_Looks[y][x] = 0;
-        }
-    }
-    m_Secret = Hideout{};
-    m_Vault = Hideout{};
-    m_Pocket = Hideout{};
-    for (Portal& p : m_Portals)
-    {
-        p = Portal{};
-    }
+    Clear();
 
     // Rooms: placed at random, kept one tile apart (room for a wall between)
     // and one tile off the edge (room for the outer wall).
@@ -408,17 +412,18 @@ void DungeonMap::Generate(uint32_t seed, int depth)
     // galleries.
     struct Shape
     {
-        int rooms[2];
-        int w[2];
-        int h[2];
+        std::array<int, 2> rooms;
+        std::array<int, 2> w;
+        std::array<int, 2> h;
     };
-    constexpr Shape kShapes[4] = {
+    static constexpr std::array<Shape, 4> kShapes = { {
         { { 4, 9 }, { 3, 7 }, { 3, 6 } },
         { { 6, 9 }, { 3, 5 }, { 3, 4 } },
         { { 4, 6 }, { 5, 9 }, { 4, 7 } },
         { { 5, 8 }, { 3, 8 }, { 3, 5 } },
-    };
-    const Shape& shape = kShapes[depth > 0 ? ((depth - 1) / 5) % 4 : 0];
+    } };
+    constexpr int kFloorsAPlace = 5;
+    const Shape& shape = kShapes[depth > 0 ? ((depth - 1) / kFloorsAPlace) % kShapes.size() : 0];
     m_RoomCount = 0;
     const int wanted = random.Range(shape.rooms[0], shape.rooms[1]);
     for (int tries = 0; tries < 200 && m_RoomCount < wanted; ++tries)
@@ -552,12 +557,9 @@ bool DungeonMap::IsSeen(Cell c) const
 
 void DungeonMap::ComputeDistances(Cell to)
 {
-    for (int y = 0; y < kMapHeight; ++y)
+    for (std::array<uint16_t, kMapWidth>& row : m_Distance)
     {
-        for (int x = 0; x < kMapWidth; ++x)
-        {
-            m_Distance[y][x] = kUnreached;
-        }
+        row.fill(kUnreached);
     }
     if (!InBounds(to.x, to.y))
     {
@@ -565,15 +567,13 @@ void DungeonMap::ComputeDistances(Cell to)
     }
     // Breadth first over the walkable tiles; the queue holds at most every
     // tile once. It is a member, not on the stack: the Pico's is small.
-    Cell* queue = m_Queue;
     int head = 0;
     int tail = 0;
     m_Distance[to.y][to.x] = 0;
-    queue[tail++] = to;
-    constexpr Cell kSteps[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    m_Queue[tail++] = to;
     while (head < tail)
     {
-        const Cell c = queue[head++];
+        const Cell c = m_Queue[head++];
         const uint16_t next = static_cast<uint16_t>(m_Distance[c.y][c.x] + 1);
         for (const Cell& step : kSteps)
         {
@@ -581,7 +581,7 @@ void DungeonMap::ComputeDistances(Cell to)
             if (IsWalkable(n) && m_Distance[n.y][n.x] == kUnreached)
             {
                 m_Distance[n.y][n.x] = next;
-                queue[tail++] = n;
+                m_Queue[tail++] = n;
             }
         }
     }
@@ -594,7 +594,6 @@ uint16_t DungeonMap::DistanceAt(Cell c) const
 
 Cell DungeonMap::StepTowardTarget(Cell from) const
 {
-    constexpr Cell kSteps[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
     Cell best = from;
     uint16_t bestDistance = DistanceAt(from);
     for (const Cell& step : kSteps)
@@ -610,4 +609,4 @@ Cell DungeonMap::StepTowardTarget(Cell from) const
     return best;
 }
 
-}  // namespace Dungeon
+}

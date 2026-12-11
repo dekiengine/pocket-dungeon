@@ -7,9 +7,13 @@
 // note is a sheet of paper instead (Paper.h). No engine: built from the game
 // each frame and drawn into rows of RGB565.
 
-#include "../world/CrawlerGame.h"
+#include "common/FixedString.h"
+#include "game/CrawlerGame.h"
 
+#include <array>
 #include <cstdint>
+#include <span>
+#include <string_view>
 
 namespace Dungeon
 {
@@ -23,10 +27,9 @@ public:
     bool IsShown() const { return m_Shown; }
     /// The keys' names for the keys menu, a line each, and which line is
     /// waiting for its new key (-1: none). Before Build.
-    void SetKeyNames(const char (*names)[8], int count, int wanted)
+    void SetKeyNames(std::span<const FixedString<8>> names, int wanted)
     {
         m_KeyNames = names;
-        m_KeyCount = count;
         m_KeyWanted = wanted;
     }
 
@@ -42,7 +45,7 @@ private:
         int y = 0;
         uint16_t colour = 0xFFFF;
         bool bold = false;
-        char text[40] = {};
+        FixedString<40> text;
     };
     struct Icon
     {
@@ -58,26 +61,31 @@ private:
     int m_Y = 0;
     int m_W = 0;
     int m_H = 0;
-    Text m_Texts[kMaxTexts];
+    std::array<Text, kMaxTexts> m_Texts{};
     int m_TextCount = 0;
-    Icon m_Icons[kMaxIcons];
+    std::array<Icon, kMaxIcons> m_Icons{};
     int m_IconCount = 0;
     int m_DividerY = 0;
-    int m_HighlightY = -1;  // the chosen line's top, -1 none
+    // the chosen line's top, -1 none
+    int m_HighlightY = -1;
     // Something to read: a sheet of paper, with its title (a book's), its
     // lines and its footer (a diary page's number).
     bool m_Paper = false;
     bool m_PaperHand = false;
     const char* m_PaperTitle = nullptr;
     const char* m_PaperText = nullptr;
-    char m_PaperFooter[12] = {};
-    const char (*m_KeyNames)[8] = nullptr;
-    int m_KeyCount = 0;
+    FixedString<12> m_PaperFooter;
+    std::span<const FixedString<8>> m_KeyNames;
     int m_KeyWanted = -1;
     int m_ViewWidth = 320;
     int m_ViewHeight = 240;
 
-    void AddText(int x, int y, uint16_t colour, const char* text, bool bold = false);
+    void AddText(int x, int y, uint16_t colour, std::string_view text, bool bold = false);
+    void AddIcon(const Texture* texture, int x, int y);
+    void BuildControls(int left);
+    void BuildThing(const CrawlerGame& game, int left);
+    void BuildDescend(const CrawlerGame& game, int left);
+    void BuildList(const CrawlerGame& game, const CrawlerTextures& textures, Menu menu, int left, int right);
 };
 
-}  // namespace Dungeon
+}

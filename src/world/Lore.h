@@ -16,8 +16,9 @@
 // signed. The hero holds the contract to end it. Echo stones hold moments
 // they overheard.
 
-#include "Village.h"
+#include "world/Village.h"
 
+#include <array>
 #include <cstdint>
 
 namespace Dungeon
@@ -28,24 +29,33 @@ namespace Dungeon
 struct Legend
 {
     int deaths = 0;
-    uint16_t echoes = 0;     // which echo stones were heard, a bit each
-    int ghostDepth = 0;      // where the last run died (0: nowhere), its ghost waits there
-    int ghostGold = 0;       // the gold it died with
-    uint8_t ducks = 0;       // which of the three rubber ducks were found
-    uint8_t endings = 0;     // 1: Halvard freed, 2: the staff taken
-    uint8_t lastEnding = 0;  // the most recent: 0 none, 1 freed, 2 staff
-    int marenSaved = 0;      // times Sigrun was healed back
-    bool staff = false;      // Puddle's Pocket Staff earned, ever
-    bool disco = false;      // all ducks found, and the dungeon told to dance
+    // which echo stones were heard, a bit each
+    uint16_t echoes = 0;
+    // where the last run died (0: nowhere), its ghost waits there
+    int ghostDepth = 0;
+    // the gold it died with
+    int ghostGold = 0;
+    // which of the three rubber ducks were found
+    uint8_t ducks = 0;
+    // 1: Halvard freed, 2: the staff taken
+    uint8_t endings = 0;
+    // the most recent: 0 none, 1 freed, 2 staff
+    uint8_t lastEnding = 0;
+    // times Sigrun was healed back
+    int marenSaved = 0;
+    // Puddle's Pocket Staff earned, ever
+    bool staff = false;
+    // all ducks found, and the dungeon told to dance
+    bool disco = false;
     // The village: its gold and materials, each building's level, and the
     // bosses beaten (1 mimic, 2 grub king, 4 hydragon) that open the lift.
     int bank = 0;
     int materials[Village::kMaterials] = {};
     uint8_t buildings[Village::kBuildings] = {};
     uint8_t bosses = 0;
-    bool controlsShown = false;  // the keys card was shown, on the first start
-    // The contracts of Last Hearth, two bits each (Contracts.h). Kept in
-    // the save after the Crawler's keys, so older saves read as none taken.
+    // the keys card was shown, on the first start
+    bool controlsShown = false;
+    // The contracts of Last Hearth, two bits each (Contracts.h).
     uint16_t contracts = 0;
 };
 
@@ -72,7 +82,7 @@ enum class Speaker : uint8_t
 /// An echo: four lines of at most 34 characters, and who says each.
 struct Echo
 {
-    Speaker voice[4];
+    std::array<Speaker, 4> voice;
     const char* text;
 };
 
@@ -123,15 +133,6 @@ enum class NoteHint : uint8_t
 };
 const Book& GetNote(NoteHint hint, int roll);
 
-/// How many numbers the save file's text holds: what comes after them is
-/// the Crawler's (its keys).
-constexpr int kSaveValues = 25;
+}
 
-/// The save file's text: "<deepest> <pages> <the legend>". Reading takes the
-/// older "<deepest> <pages>" too.
-int WriteSave(char* out, int size, int deepest, int pages, const Legend& legend);
-void ReadSave(const char* text, int& deepest, int& pages, Legend& legend);
-
-}  // namespace Lore
-
-}  // namespace Dungeon
+}

@@ -3,7 +3,7 @@
 
 #include <gtest/gtest.h>
 
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 
 #include <string>
 

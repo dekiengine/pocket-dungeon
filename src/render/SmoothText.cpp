@@ -1,14 +1,27 @@
-#include "SmoothText.h"
+#include "render/SmoothText.h"
 
-#include "../Hot.h"
+#include "common/Hot.h"
 
-#include <cstring>
+#include <algorithm>
+#include <cstddef>
 
 namespace Dungeon::SmoothText
 {
 
 namespace
 {
+
+// RGB565 spread over 32 bits: red and blue where they were, green moved up
+// sixteen.
+constexpr uint32_t kSpread565 = 0x07E0F81Fu;
+
+// What keeps each channel of RGB565 to itself after it is shifted down: by
+// one (halved) and by three (an eighth).
+constexpr uint16_t kHalfChannels = 0x7BEF;
+constexpr uint16_t kEighthChannels = 0x18E3;
+
+// A glyph pixel's coverage, 0 to 3: 3 is solid.
+constexpr int kFullCoverage = 3;
 
 // How far in a row of a box with rounded corners starts (and ends) at
 // `row`: 0 away from the corners. The same pixels as testing each one
@@ -33,26 +46,27 @@ int Inset(int row, int y0, int y1, int radius)
     return radius - dx;
 }
 
-}  // namespace
+}
 
 DUNGEON_HOT uint16_t Mix(uint16_t a, uint16_t b, int t256)
 {
     // Green moved up out of the way of red and blue, so one multiply blends
     // all three: 5 bits of weight are plenty for 5 and 6-bit channels.
-    const uint32_t spreadA = (a | (static_cast<uint32_t>(a) << 16)) & 0x07E0F81Fu;
-    const uint32_t spreadB = (b | (static_cast<uint32_t>(b) << 16)) & 0x07E0F81Fu;
-    const uint32_t t = static_cast<uint32_t>(t256) >> 3;  // 0..32
-    const uint32_t mixed = ((spreadA * (32 - t) + spreadB * t) >> 5) & 0x07E0F81Fu;
+    const uint32_t spreadA = (a | (static_cast<uint32_t>(a) << 16)) & kSpread565;
+    const uint32_t spreadB = (b | (static_cast<uint32_t>(b) << 16)) & kSpread565;
+    // 0..32
+    const uint32_t t = static_cast<uint32_t>(t256) >> 3;
+    const uint32_t mixed = ((spreadA * (32 - t) + spreadB * t) >> 5) & kSpread565;
     return static_cast<uint16_t>(mixed | (mixed >> 16));
 }
 
-int Width(const char* text, const SmoothFont::Face& face)
+int Width(std::string_view text, const SmoothFont::Face& face)
 {
-    return static_cast<int>(std::strlen(text)) * face.width;
+    return static_cast<int>(text.size()) * face.width;
 }
 
 DUNGEON_HOT void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int clipRight, int x, int y,
-                      const char* text, const SmoothFont::Face& face, uint16_t colour, bool bold)
+                      std::string_view text, const SmoothFont::Face& face, uint16_t colour, bool bold)
 {
     if (y + face.height <= firstRow || y >= firstRow + rowCount)
     {
@@ -60,20 +74,20 @@ DUNGEON_HOT void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int
     }
     // The blend for each coverage level, once.
     const int glyphSize = face.width * face.height;
-    const int top = y > firstRow ? y : firstRow;
-    const int bottom = y + face.height < firstRow + rowCount ? y + face.height : firstRow + rowCount;
+    const int top = std::max(y, firstRow);
+    const int bottom = std::min(y + face.height, firstRow + rowCount);
     for (int pass = 0; pass < (bold ? 2 : 1); ++pass)
     {
         for (int row = top; row < bottom; ++row)
         {
             uint16_t* out = dst + (row - firstRow) * stride;
             const int gy = row - y;
-            int cx = x + pass;
-            for (const char* p = text; *p != 0; ++p, cx += face.width)
+            for (std::size_t i = 0; i < text.size(); ++i)
             {
-                const int code = static_cast<unsigned char>(*p);
-                if (code <= SmoothFont::kFirst || code > SmoothFont::kLast || cx >= clipRight ||
-                    cx + face.width <= clipLeft)
+                const int code = static_cast<unsigned char>(text[i]);
+                const int letterX = x + pass + static_cast<int>(i) * face.width;
+                if (code <= SmoothFont::kFirst || code > SmoothFont::kLast || letterX >= clipRight ||
+                    letterX + face.width <= clipLeft)
                 {
                     continue;
                 }
@@ -81,12 +95,12 @@ DUNGEON_HOT void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int
                 for (int gx = 0; gx < face.width; ++gx)
                 {
                     const int a = coverage[gx];
-                    const int px = cx + gx;
+                    const int px = letterX + gx;
                     if (a == 0 || px < clipLeft || px >= clipRight)
                     {
                         continue;
                     }
-                    out[px] = a == 3 ? colour : Mix(out[px], colour, a * 85);
+                    out[px] = a == kFullCoverage ? colour : Mix(out[px], colour, a * (255 / kFullCoverage));
                 }
             }
         }
@@ -96,7 +110,7 @@ DUNGEON_HOT void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int
 DUNGEON_HOT void Card(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int clipRight, int x0,
                       int y0, int x1, int y1, int radius, uint16_t tint, uint16_t border)
 {
-    const uint16_t tintHalf = static_cast<uint16_t>((tint >> 1) & 0x7BEF);
+    const uint16_t tintHalf = static_cast<uint16_t>((tint >> 1) & kHalfChannels);
     for (int i = 0; i < rowCount; ++i)
     {
         const int row = firstRow + i;
@@ -108,16 +122,17 @@ DUNGEON_HOT void Card(uint16_t* dst, int stride, int firstRow, int rowCount, int
         // narrower, this row's pixels beyond them are the border.
         const int inset = Inset(row, y0, y1, radius);
         const int left = x0 + inset;
-        const int right = x1 - inset;  // one past the last
+        // one past the last
+        const int right = x1 - inset;
         const bool edgeRow = row == y0 || row == y1 - 1;
         const int above = row - 1 >= y0 ? Inset(row - 1, y0, y1, radius) : radius;
         const int below = row + 1 < y1 ? Inset(row + 1, y0, y1, radius) : radius;
-        const int outer = above > below ? above : below;
+        const int outer = std::max(above, below);
         const int innerLeft = x0 + (outer > inset ? outer : inset + 1);
         const int innerRight = x1 - (outer > inset ? outer : inset + 1);
         uint16_t* out = dst + i * stride;
-        const int from = clipLeft > left ? clipLeft : left;
-        const int to = clipRight < right ? clipRight : right;
+        const int from = std::max(clipLeft, left);
+        const int to = std::min(clipRight, right);
         for (int x = from; x < to; ++x)
         {
             if (edgeRow || x < innerLeft || x >= innerRight)
@@ -126,7 +141,8 @@ DUNGEON_HOT void Card(uint16_t* dst, int stride, int firstRow, int rowCount, int
                 continue;
             }
             // An eighth of what is behind, plus the tint.
-            out[x] = static_cast<uint16_t>(((out[x] >> 3) & 0x18E3) + tintHalf);  // channels stay under their tops
+            // channels stay under their tops
+            out[x] = static_cast<uint16_t>(((out[x] >> 3) & kEighthChannels) + tintHalf);
         }
     }
 }
@@ -142,8 +158,8 @@ DUNGEON_HOT void Fill(uint16_t* dst, int stride, int firstRow, int rowCount, int
             continue;
         }
         const int inset = Inset(row, y0, y1, radius);
-        const int from = clipLeft > x0 + inset ? clipLeft : x0 + inset;
-        const int to = clipRight < x1 - inset ? clipRight : x1 - inset;
+        const int from = std::max(clipLeft, x0 + inset);
+        const int to = std::min(clipRight, x1 - inset);
         uint16_t* out = dst + i * stride;
         for (int x = from; x < to; ++x)
         {
@@ -152,4 +168,4 @@ DUNGEON_HOT void Fill(uint16_t* dst, int stride, int firstRow, int rowCount, int
     }
 }
 
-}  // namespace Dungeon::SmoothText
+}

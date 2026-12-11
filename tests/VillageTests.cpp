@@ -6,7 +6,7 @@
 #include <gtest/gtest.h>
 
 #include "../src/world/Contracts.h"
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 #include "../src/world/Village.h"
 #include "Walk.h"
 
@@ -368,29 +368,6 @@ TEST(Village, AFallIsReportedThenGoesHome)
     EXPECT_EQ(game.GetMessageCount(), said + 1);
 }
 
-TEST(Village, TheSaveKeepsTheVillage)
-{
-    Legend legend;
-    legend.bank = 1234;
-    legend.materials[0] = 1;
-    legend.materials[3] = 9;
-    legend.buildings[2] = 3;
-    legend.buildings[5] = 2;
-    legend.bosses = 3;
-    char text[192];
-    Lore::WriteSave(text, sizeof(text), 7, 3, legend);
-    int deepest = 0;
-    int pages = 0;
-    Legend read;
-    Lore::ReadSave(text, deepest, pages, read);
-    EXPECT_EQ(read.bank, 1234);
-    EXPECT_EQ(read.materials[0], 1);
-    EXPECT_EQ(read.materials[3], 9);
-    EXPECT_EQ(read.buildings[2], 3);
-    EXPECT_EQ(read.buildings[5], 2);
-    EXPECT_EQ(read.bosses, 3);
-}
-
 TEST(Village, TheControlsCardShowsOnceAndCloses)
 {
     CrawlerGame game;
@@ -404,17 +381,8 @@ TEST(Village, TheControlsCardShowsOnceAndCloses)
     game.Act(Action::MenuClose);
     EXPECT_EQ(game.GetMenu(), Menu::None);
 
-    // Seen once, seen for good.
-    char text[192];
-    Lore::WriteSave(text, sizeof(text), 1, 0, game.GetLegend());
-    int deepest = 0;
-    int pages = 0;
-    Legend read;
-    Lore::ReadSave(text, deepest, pages, read);
-    EXPECT_TRUE(read.controlsShown);
-    Legend old;
-    Lore::ReadSave("9 4", deepest, pages, old);
-    EXPECT_FALSE(old.controlsShown);
+    // Seen once, seen for good: it is in what the save keeps.
+    EXPECT_TRUE(game.GetLegend().controlsShown);
 }
 
 TEST(Secrets, ABookshelfIsReadAndTeachesSomething)

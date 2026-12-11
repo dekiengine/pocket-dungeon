@@ -5,7 +5,9 @@
 // diary's pages, the props' names and lines, and a little arithmetic. Only
 // for CrawlerGame's own .cpp files.
 
-#include "CrawlerGame.h"
+#include "game/CrawlerGame.h"
+
+#include <array>
 
 namespace Dungeon::GameData
 {
@@ -19,12 +21,16 @@ inline constexpr int kLungeMs = 240;
 inline constexpr int kBlastMs = 320;
 // Monsters further than this many steps sleep.
 inline constexpr int kWakeDistance = 9;
+// How far the hero sees, in tiles.
+inline constexpr int kSightTiles = 6;
 
 // Trap kinds in CrawlerGame::m_Traps, and the bit for a found one.
 inline constexpr uint8_t kSpikes = 1;
 inline constexpr uint8_t kTrapdoor = 2;
-inline constexpr uint8_t kTeleport = 3;  // the floor folds: somewhere else on it
-inline constexpr uint8_t kAlarm = 4;     // a bell: things come
+// the floor folds: somewhere else on it
+inline constexpr uint8_t kTeleport = 3;
+// a bell: things come
+inline constexpr uint8_t kAlarm = 4;
 inline constexpr uint8_t kFound = 16;
 
 struct MonsterStats
@@ -34,10 +40,14 @@ struct MonsterStats
     int attack;
     int defense;
     int xp;
-    Fix scale;      // height against a wall's
-    Fix hover;      // how far off the floor it floats
-    int fromDepth;  // the first floor it is found on
-    int toDepth;    // and the last
+    // height against a wall's
+    Fix scale;
+    // how far off the floor it floats
+    Fix hover;
+    // the first floor it is found on
+    int fromDepth;
+    // and the last
+    int toDepth;
 };
 
 inline constexpr Fix Pct(int percent)
@@ -45,7 +55,7 @@ inline constexpr Fix Pct(int percent)
     return kFixOne * percent / 100;
 }
 
-inline constexpr MonsterStats kStats[kMonsterKinds] = {
+inline constexpr std::array<MonsterStats, kMonsterKinds> kStats = { {
     { "bile spawn", 3, 1, 0, 2, Pct(60), 0, 1, 4 },
     { "tallow wraith", 4, 1, 0, 3, Pct(58), 0, 1, 5 },
     { "glass watcher", 5, 2, 0, 4, Pct(68), 0, 2, 6 },
@@ -64,7 +74,7 @@ inline constexpr MonsterStats kStats[kMonsterKinds] = {
     { "threefold wyrm", 70, 11, 3, 120, Pct(100), 0, 0, 0 },
     { "keeper", 80, 11, 3, 300, Pct(100), 0, 0, 0 },
     { "echo of you", 10, 3, 0, 20, Pct(70), Pct(12), 0, 0 },
-};
+} };
 
 inline const MonsterStats& StatsOf(MonsterKind kind)
 {
@@ -72,7 +82,7 @@ inline const MonsterStats& StatsOf(MonsterKind kind)
 }
 
 // The bag's kinds, in the order the bag lists them.
-inline constexpr ItemKind kBagKinds[] = { ItemKind::Potion, ItemKind::Vial,  ItemKind::Water,   ItemKind::Elixir,
+inline constexpr std::array kBagKinds = { ItemKind::Potion, ItemKind::Vial,  ItemKind::Water,   ItemKind::Elixir,
                                           ItemKind::Snack,  ItemKind::Fish,  ItemKind::Glowcap, ItemKind::Bomb,
                                           ItemKind::Scroll, ItemKind::Key,   ItemKind::Wing,    ItemKind::Lockpick,
                                           ItemKind::Gem,    ItemKind::Pearl, ItemKind::Goblet,  ItemKind::Blade,
@@ -127,7 +137,7 @@ inline int PriceOf(ItemKind kind, int depth)
     }
 }
 
-inline const char* const kRumours[] = {
+inline constexpr std::array kRumours = {
     "Puddle: Cracked walls hide rooms. A bomb opens them.",
     "Puddle: A locked vault? Keys are rare. Keep yours.",
     "Puddle: Gilt wisps run. Corner them.",
@@ -141,10 +151,10 @@ inline const char* const kRumours[] = {
     "Puddle: A cracked wall? Strike it. Five times.",
     "Puddle: Snacks. I would trade a great deal for one.",
 };
-inline constexpr int kRumourCount = static_cast<int>(sizeof(kRumours) / sizeof(kRumours[0]));
+inline constexpr int kRumourCount = static_cast<int>(kRumours.size());
 
 // Halvard's journal. Each page: up to four lines of 20 characters.
-inline const char* const kPages[kLorePages] = {
+inline constexpr std::array<const char*, kLorePages> kPages = {
     "Hunger Winter, day\n40. The fever is in\nevery house but the\ncouncil's.",
     "They voted. The sick\ngo into the mine and\nthe door is shut. I\nhold the only key.",
     "Sten would not stay\nabove. I turned the\nkey on him myself.\nHe thanked me.",
@@ -164,10 +174,11 @@ inline const char* const kPages[kLorePages] = {
 struct PropInfo
 {
     const char* name;
-    const char* about;  // at most 37 characters
-    Deed deeds[kThingDeeds];
+    // at most 37 characters
+    const char* about;
+    std::array<Deed, kThingDeeds> deeds;
 };
-inline constexpr PropInfo kPropInfo[kPropKinds] = {
+inline constexpr std::array<PropInfo, kPropKinds> kPropInfo = { {
     // The Mossy Halls.
     { "Old pack", "A traveller's pack. Nobody near it.", { Deed::Search, Deed::None } },
     { "Ale barrel", "Old ale, by the smell. It sloshes.", { Deed::Drink, Deed::Smash } },
@@ -197,7 +208,7 @@ inline constexpr PropInfo kPropInfo[kPropKinds] = {
     { "Cage", "Something small inside. It watches.", { Deed::OpenCage, Deed::FeedCage } },
     { "Old chest", "No lock. The lid sits crooked.", { Deed::OpenChest, Deed::Prod } },
     { "Old mirror", "The glass is cracked. It still looks.", { Deed::LookMirror, Deed::BreakMirror } },
-};
+} };
 // Places in kPropInfo and the other tables.
 inline constexpr int kAleBarrel = 1;
 inline constexpr int kCoffin = kZoneProps + 2;
@@ -232,7 +243,7 @@ inline constexpr const char* kFountainName = "Old fountain";
 inline constexpr const char* kFountainAbout = "Clear water. Coins glint in it.";
 
 // What gravestones say.
-inline constexpr const char* kEpitaphs[] = {
+inline constexpr std::array kEpitaphs = {
     "\"Here lies what I could not carry.\"",
     "\"She kept nothing. She is missed.\"",
     "\"He counted his gold twice. Then once more.\"",
@@ -240,7 +251,7 @@ inline constexpr const char* kEpitaphs[] = {
     "\"Do not dig. I mean it.\"",
     "\"Sealed below in the Hunger Winter. Forgive us.\"",
 };
-inline constexpr int kEpitaphCount = static_cast<int>(sizeof(kEpitaphs) / sizeof(kEpitaphs[0]));
+inline constexpr int kEpitaphCount = static_cast<int>(kEpitaphs.size());
 
 // What each deed is called in a thing's menu, and what the hero knows of it
 // before choosing (at most 37 characters).
@@ -249,7 +260,7 @@ struct DeedInfo
     const char* label;
     const char* hint;
 };
-inline constexpr DeedInfo kDeedInfo[kDeeds] = {
+inline constexpr std::array<DeedInfo, kDeeds> kDeedInfo = { {
     { "", "" },
     { "Search it", "Whatever is in there is yours now." },
     { "Drink", "Warms the belly. Blurs the eyes." },
@@ -300,7 +311,12 @@ inline constexpr DeedInfo kDeedInfo[kDeeds] = {
     { "Pray", "It may bless you. It may not." },
     { "Give it a name", "It gives something back for a name." },
     { "Say the heart's name", "His brother's name. No way back." },
-};
+} };
+
+inline uint32_t NextSeed(uint32_t seed)
+{
+    return seed * 1103515245u + 12345u;
+}
 
 inline Fix Centre(int v)
 {
@@ -320,4 +336,4 @@ inline Fix Lerp(Fix a, Fix b, int t1024)
     return a + static_cast<Fix>((static_cast<int64_t>(b - a) * t1024) >> 10);
 }
 
-}  // namespace Dungeon::GameData
+}

@@ -2,13 +2,11 @@
 // a time), the thing turning up below, word of it brought back and paid, and
 // the list of them on the notice board.
 
-#include "CrawlerGame.h"
+#include "game/CrawlerGame.h"
 
-#include "Contracts.h"
-#include "CrawlerGameData.h"
-#include "Village.h"
-
-#include <cstdio>
+#include "game/GameData.h"
+#include "world/Contracts.h"
+#include "world/Village.h"
 
 namespace Dungeon
 {
@@ -17,26 +15,24 @@ using namespace GameData;
 using Contracts::Id;
 using Contracts::State;
 
-void CrawlerGame::SpeakLines(const char* const* lines, int count, int after)
+void CrawlerGame::SpeakLines(std::span<const char* const> lines, int after)
 {
-    Speak(lines[0]);
-    m_SpeechLines = lines + 1;
-    m_SpeechLeft = count - 1;
+    Speak(lines.front());
+    m_SpeechLines = lines.subspan(1);
     m_AfterSpeech = after;
 }
 
 bool CrawlerGame::NextSpeech()
 {
-    if (m_SpeechLeft <= 0)
+    if (m_SpeechLines.empty())
     {
         return false;
     }
-    const char* const* lines = m_SpeechLines;
-    const int left = m_SpeechLeft;
+    // Speak forgets the lines still to come: kept here meanwhile.
+    const std::span<const char* const> lines = m_SpeechLines;
     const int after = m_AfterSpeech;
-    Speak(lines[0]);
-    m_SpeechLines = lines + 1;
-    m_SpeechLeft = left - 1;
+    Speak(lines.front());
+    m_SpeechLines = lines.subspan(1);
     m_AfterSpeech = after;
     return true;
 }
@@ -52,17 +48,18 @@ void CrawlerGame::AfterSpeech()
     // A contract taken, or kept and paid: said on a card of its own.
     const Id id = static_cast<Id>((after - 1) % 100);
     const Contracts::Info& info = Contracts::GetInfo(id);
-    char text[kMessageLength];
+    FixedString<kMessageLength> text;
     if (after < 100)
     {
         Contracts::SetState(m_Legend, id, State::Taken);
         if (id == Id::Ledger && (m_Legend.bosses & 2) != 0)
         {
-            Contracts::SetState(m_Legend, id, State::Found);  // the baron fell already: the book is in hand
+            // the baron fell already: the book is in hand
+            Contracts::SetState(m_Legend, id, State::Found);
         }
         Sound(Cue::Pray);
         m_Gained = static_cast<int>(ItemKind::Note);
-        std::snprintf(text, sizeof(text), "Contract: %s.", info.name);
+        text.Compose("Contract: ", info.name, ".");
     }
     else
     {
@@ -70,7 +67,7 @@ void CrawlerGame::AfterSpeech()
         m_Legend.bank += id == Id::Meals ? 60 : (id == Id::Ledger ? 150 : 0);
         Sound(Cue::Home);
         m_Gained = static_cast<int>(info.foundItem);
-        std::snprintf(text, sizeof(text), "Contract kept: %s. %s", info.name, info.reward);
+        text.Compose("Contract kept: ", info.name, ". ", info.reward);
     }
     ++m_LegendVersion;
     Say(text);
@@ -102,12 +99,12 @@ bool CrawlerGame::TalkOfContract(int giver, bool remind)
     const State state = Contracts::GetState(m_Legend, id);
     if (state == State::Unasked)
     {
-        SpeakLines(info.offer, Contracts::kOfferLines, 1 + contract);
+        SpeakLines(info.offer, 1 + contract);
         return true;
     }
     if (state == State::Found || (state == State::Taken && HasWord(giver)))
     {
-        SpeakLines(info.back, Contracts::kBackLines, 101 + contract);
+        SpeakLines(info.back, 101 + contract);
         return true;
     }
     if (state == State::Taken && remind)
@@ -205,9 +202,8 @@ const char* CrawlerGame::GetContractHint(const MenuEntry& entry) const
     }
     if (state == State::Taken && id == Id::Question)
     {
-        std::snprintf(m_TargetDetail, sizeof(m_TargetDetail), "Listen to five echo stones. Heard %d.",
-                      Lore::CountBits(m_Legend.echoes));
-        return m_TargetDetail;
+        m_TargetDetail.Compose("Listen to five echo stones. Heard ", Lore::CountBits(m_Legend.echoes), ".");
+        return m_TargetDetail.CStr();
     }
     return info.hints[static_cast<int>(state) - 1];
 }
@@ -236,4 +232,4 @@ void CrawlerGame::PlaceNamed()
     }
 }
 
-}  // namespace Dungeon
+}

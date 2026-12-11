@@ -6,6 +6,7 @@
 // title and the message box draw with it, part of a frame at a time.
 
 #include <cstdint>
+#include <string_view>
 
 namespace Dungeon::PixelText
 {
@@ -18,13 +19,15 @@ struct Style
     /// `colour` all the way).
     const uint16_t* gradient = nullptr;
     bool outlined = false;
-    uint16_t outline = 0x0000;  // one font pixel all round
+    // one font pixel all round
+    uint16_t outline = 0x0000;
     bool shadowed = false;
-    uint16_t shadow = 0x0000;  // one font pixel down and right
+    // one font pixel down and right
+    uint16_t shadow = 0x0000;
 };
 
 /// The width of `text` in pixels at `scale`.
-int Width(const char* text, int scale);
+int Width(std::string_view text, int scale);
 /// The height of a line at `scale`.
 int Height(int scale);
 
@@ -32,6 +35,6 @@ int Height(int scale);
 /// firstRow + rowCount) of a target whose row `firstRow` starts at `dst`, one
 /// row every `stride` pixels, only in columns [clipLeft, clipRight).
 void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int clipRight, int x, int y,
-          const char* text, const Style& style);
+          std::string_view text, const Style& style);
 
-}  // namespace Dungeon::PixelText
+}

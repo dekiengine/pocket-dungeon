@@ -7,10 +7,13 @@
 // Read from the game each frame (CrawlerGame::TakeEvents and what changed),
 // drawn into rows of RGB565 over the 3D view. No engine.
 
-#include "../world/CrawlerGame.h"
-#include "../render/Raycaster.h"
+#include "common/FixedString.h"
+#include "game/CrawlerGame.h"
+#include "render/Raycaster.h"
 
+#include <array>
 #include <cstdint>
+#include <string_view>
 
 namespace Dungeon
 {
@@ -19,8 +22,10 @@ class ViewEffects
 {
 public:
     // Colours the HUD uses too.
-    static constexpr uint16_t kTrailColour = 0xFF59;  // the HP just lost, light
-    static constexpr uint16_t kLevelColour = 0xFEAB;  // warm gold
+    // the HP just lost, light
+    static constexpr uint16_t kTrailColour = 0xFF59;
+    // warm gold
+    static constexpr uint16_t kLevelColour = 0xFEAB;
     static constexpr uint16_t kCoinLight = 0xFFB7;
 
     /// `dot` is drawn for the sparks and the goo (a soft round sprite).
@@ -41,7 +46,7 @@ public:
     /// How many of each kind of event the last Update took (by EventKind):
     /// for whatever else wants to know of them, the sounds.
     static constexpr int kEventKinds = 6;
-    const uint8_t* Heard() const { return m_Heard; }
+    const uint8_t* Heard() const { return m_Heard.data(); }
 
     /// Rows the view is jolted down (or up) by this frame.
     int Kick() const;
@@ -75,31 +80,43 @@ private:
     {
         Fix x = 0;
         Fix y = 0;
-        int16_t screenX = 0;  // in view, for one that is not in the world
+        // in view, for one that is not in the world
+        int16_t screenX = 0;
         int16_t screenY = 0;
-        int16_t drawX = 0;  // where it is this frame, its middle
+        // where it is this frame, its middle
+        int16_t drawX = 0;
         int16_t drawY = 0;
-        int16_t ms = 0;            // left to live; 0: free
-        uint16_t colour = 0xFFFF;  // 0: the gold gradient (a critical)
+        // left to live; 0: free
+        int16_t ms = 0;
+        // 0: the gold gradient (a critical)
+        uint16_t colour = 0xFFFF;
         uint8_t scale = 2;
         bool world = false;
-        bool shown = false;  // placed in view this frame
-        uint8_t above = 70;  // a world one starts this many hundredths of a wall up
-        char text[10] = {};
+        // placed in view this frame
+        bool shown = false;
+        // a world one starts this many hundredths of a wall up
+        uint8_t above = 70;
+        FixedString<10> text;
     };
     static constexpr int kPopups = 8;
     // Bits thrown off: sparks from a hit, goo from a kill. In the world,
     // drawn as billboards, falling.
+    enum class BitKind : uint8_t
+    {
+        Spark,
+        Goo,
+    };
     struct Bit
     {
         Fix x = 0;
         Fix y = 0;
         Fix height = 0;
-        Fix vx = 0;  // tiles a second
+        // tiles a second
+        Fix vx = 0;
         Fix vy = 0;
         Fix vz = 0;
         int16_t ms = 0;
-        uint8_t kind = 0;  // 0 spark, 1 goo
+        BitKind kind = BitKind::Spark;
     };
     static constexpr int kBits = 16;
     // Coins thrown up from the bottom of the view, in view pixels times 16.
@@ -118,15 +135,16 @@ private:
     struct Prize
     {
         const Texture* icon = nullptr;
-        int16_t ms = 0;  // left to show; 0: none
-        char text[20] = {};
+        // left to show; 0: none
+        int16_t ms = 0;
+        FixedString<20> text;
     };
     Prize m_Prize;
     uint32_t m_LastResult = 0;
-    Popup m_Popups[kPopups];
-    Bit m_Bits[kBits];
-    Coin m_Coins[kCoins];
-    uint16_t m_GooPalette[3] = {};
+    std::array<Popup, kPopups> m_Popups{};
+    std::array<Bit, kBits> m_Bits{};
+    std::array<Coin, kCoins> m_Coins{};
+    std::array<uint16_t, 3> m_GooPalette{};
     const Texture* m_Dot = nullptr;
     uint32_t m_Seed = 777;
     int m_Width = 320;
@@ -151,12 +169,13 @@ private:
 
     int Random(int range);
     void Kick(int ms, int rows);
-    Popup& AddPopup(const char* text, uint16_t colour, int scale, bool world, Fix x, Fix y, int screenX, int screenY);
-    void AddBits(Fix x, Fix y, Fix height, int count, int kind, int speed);
+    Popup& AddPopup(std::string_view text, uint16_t colour, int scale, bool world, Fix x, Fix y, int screenX,
+                    int screenY);
+    void AddBits(Fix x, Fix y, Fix height, int count, BitKind kind, int speed);
     void SetGoo(const Texture* monster, uint16_t otherwise = 0x7EEB);
     void DrawHurt(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int right) const;
     void DrawSlash(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int right) const;
-    uint8_t m_Heard[kEventKinds] = {};
+    std::array<uint8_t, kEventKinds> m_Heard{};
 };
 
-}  // namespace Dungeon
+}

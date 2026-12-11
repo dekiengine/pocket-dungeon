@@ -2,19 +2,53 @@
 // props and what using each does, books, notes, bricks, echo stones and the
 // stone listeners' prayers.
 
-#include "CrawlerGame.h"
+#include "game/CrawlerGame.h"
 
-#include "Contracts.h"
-#include "CrawlerGameData.h"
-#include "Village.h"
+#include "common/FixedString.h"
+#include "world/Contracts.h"
+#include "game/GameData.h"
+#include "world/Village.h"
 
-#include <cstdio>
-#include <cstring>
+#include <algorithm>
+#include <array>
+#include <string_view>
 
 namespace Dungeon
 {
 
 using namespace GameData;
+
+namespace
+{
+
+constexpr std::array<const char*, kLorePages> kPageNames = { "Diary, page 1",  "Diary, page 2",  "Diary, page 3",
+                                                             "Diary, page 4",  "Diary, page 5",  "Diary, page 6",
+                                                             "Diary, page 7",  "Diary, page 8",  "Diary, page 9",
+                                                             "Diary, page 10", "Diary, page 11", "Diary, page 12" };
+
+// The main menu's lines, in order: a line's place is its price.
+enum class MainLine
+{
+    Bag,
+    Magic,
+    ReturnHome,
+    Controls,
+    Sound,
+    Contracts,
+    Notes,
+};
+
+constexpr std::array<const char*, 7> kMainLines = { "Bag",      "Magic",     "Return to Last Hearth", "Controls",
+                                                    "Sound",    "Contracts", "Notes" };
+constexpr std::array<ItemKind, 7> kMainIcons = { ItemKind::Potion, ItemKind::Scroll, ItemKind::Wing, ItemKind::Key,
+                                                 ItemKind::Duck,   ItemKind::Note,   ItemKind::Page };
+
+constexpr std::array<const char*, 10> kKeyLines = { "Forward",    "Back", "Turn left", "Turn right", "Step left",
+                                                    "Step right", "Use",  "Wait",      "Menu",       "Put them back" };
+
+constexpr int kSnacksForStaff = 3;
+
+}
 
 void CrawlerGame::ShowControls()
 {
@@ -37,10 +71,10 @@ void CrawlerGame::BuyMaterial(int material)
     ++m_Legend.materials[material];
     ++m_LegendVersion;
     Sound(Cue::Buy);
-    char text[kMessageLength];
-    std::snprintf(text, sizeof(text), "Ulf hands it over. The village has %d %s now.", m_Legend.materials[material],
-                  Village::MaterialName(material));
-    Say(text);
+    FixedString<kMessageLength> text;
+    text.Compose("Ulf hands it over. The village has ", m_Legend.materials[material], " ",
+                 Village::MaterialName(material), " now.");
+    Say(text.CStr());
     FillMenu();
     ++m_Version;
 }
@@ -56,15 +90,20 @@ void CrawlerGame::OpenMenu(Menu menu)
 void CrawlerGame::FillMenu()
 {
     m_MenuCount = 0;
+    // A line of its own: nothing left on it from the menu before.
+    const auto newLine = [this]() -> MenuEntry&
+    {
+        MenuEntry& e = m_MenuEntries[m_MenuCount++];
+        e = MenuEntry{};
+        return e;
+    };
     if (m_Menu == Menu::Bag)
     {
         for (ItemKind kind : kBagKinds)
         {
             if (m_Bag[static_cast<int>(kind)] > 0 && m_MenuCount < kMaxMenu)
             {
-                // A line of its own: nothing left on it from the menu before.
-                MenuEntry& e = m_MenuEntries[m_MenuCount++];
-                e = MenuEntry{};
+                MenuEntry& e = newLine();
                 e.item = kind;
                 e.count = m_Bag[static_cast<int>(kind)];
             }
@@ -79,8 +118,7 @@ void CrawlerGame::FillMenu()
         // Puddle wants snacks: a line to give him one.
         if (m_Bag[static_cast<int>(ItemKind::Snack)] > 0 && !m_HasStaff && m_MenuCount < kMaxMenu)
         {
-            MenuEntry& e = m_MenuEntries[m_MenuCount++];
-            e = MenuEntry{};
+            MenuEntry& e = newLine();
             e.item = ItemKind::Snack;
             e.count = m_SnacksGiven;
             e.label = "Feed Puddle";
@@ -88,8 +126,7 @@ void CrawlerGame::FillMenu()
         // A word with him.
         if (m_MenuCount < kMaxMenu)
         {
-            MenuEntry& e = m_MenuEntries[m_MenuCount++];
-            e = MenuEntry{};
+            MenuEntry& e = newLine();
             e.item = ItemKind::Note;
             e.label = "Talk";
         }
@@ -97,8 +134,7 @@ void CrawlerGame::FillMenu()
         const int shiny = Carried(ItemKind::Gem) + Carried(ItemKind::Goblet) + Carried(ItemKind::Pearl);
         if (shiny > 0 && m_MenuCount < kMaxMenu)
         {
-            MenuEntry& e = m_MenuEntries[m_MenuCount++];
-            e = MenuEntry{};
+            MenuEntry& e = newLine();
             e.item = ItemKind::Gem;
             e.count = shiny;
             e.price = ValuablesWorth();
@@ -117,16 +153,11 @@ void CrawlerGame::FillMenu()
     {
         // What was read, to read again: this run's notes (price 0) and
         // books (1), then the diary's pages (2), all of them ever found.
-        constexpr const char* kPageNames[kLorePages] = { "Diary, page 1",  "Diary, page 2",  "Diary, page 3",
-                                                         "Diary, page 4",  "Diary, page 5",  "Diary, page 6",
-                                                         "Diary, page 7",  "Diary, page 8",  "Diary, page 9",
-                                                         "Diary, page 10", "Diary, page 11", "Diary, page 12" };
         const auto add = [&](const char* label, ItemKind icon, int kind, int which)
         {
             if (m_MenuCount < kMaxMenu)
             {
-                MenuEntry& e = m_MenuEntries[m_MenuCount++];
-                e = MenuEntry{};
+                MenuEntry& e = newLine();
                 e.label = label;
                 e.item = icon;
                 e.price = kind;
@@ -152,8 +183,7 @@ void CrawlerGame::FillMenu()
     else if (m_Menu == Menu::Descend)
     {
         // One line to go; the line under it stays.
-        MenuEntry& e = m_MenuEntries[m_MenuCount++];
-        e = MenuEntry{};
+        MenuEntry& e = newLine();
         e.label = m_InVillage ? (m_DescendTo > 1 ? "Ride down" : "Climb down") : "Go down";
         e.count = 1;
     }
@@ -165,15 +195,13 @@ void CrawlerGame::FillMenu()
         {
             if (m_Deepest >= Village::MaterialDepth(m))
             {
-                MenuEntry& e = m_MenuEntries[m_MenuCount++];
-                e = MenuEntry{};
+                MenuEntry& e = newLine();
                 e.item = static_cast<ItemKind>(static_cast<int>(ItemKind::Moss) + m);
                 e.price = FencePrice(m);
                 e.count = m_Legend.bank >= e.price ? 1 : 0;
             }
         }
-        MenuEntry& e = m_MenuEntries[m_MenuCount++];
-        e = MenuEntry{};
+        MenuEntry& e = newLine();
         e.item = ItemKind::Note;
         e.label = "Talk";
     }
@@ -181,30 +209,22 @@ void CrawlerGame::FillMenu()
     {
         // The bag, the magic, the way home, the keys: which line in price,
         // whether it can be taken now in count.
-        constexpr const char* kLines[7] = { "Bag",       "Magic", "Return to Last Hearth", "Controls", "Sound",
-                                            "Contracts", "Notes" };
-        constexpr ItemKind kIcons[7] = { ItemKind::Potion, ItemKind::Scroll, ItemKind::Wing, ItemKind::Key,
-                                         ItemKind::Duck,   ItemKind::Note,   ItemKind::Page };
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < static_cast<int>(kMainLines.size()); ++i)
         {
-            MenuEntry& e = m_MenuEntries[m_MenuCount++];
-            e = MenuEntry{};
-            e.label = kLines[i];
-            e.item = kIcons[i];
+            MenuEntry& e = newLine();
+            e.label = kMainLines[i];
+            e.item = kMainIcons[i];
             e.price = i;
-            e.count = i != 2 || CanReturnHome() ? 1 : 0;
+            e.count = i != static_cast<int>(MainLine::ReturnHome) || CanReturnHome() ? 1 : 0;
         }
     }
     else if (m_Menu == Menu::Keys)
     {
         // A line for each key that can be changed, and one to put them
         // back; the Crawler knows the keys and draws them.
-        constexpr const char* kLines[] = { "Forward",    "Back", "Turn left", "Turn right", "Step left",
-                                           "Step right", "Use",  "Wait",      "Menu",       "Put them back" };
-        for (const char* line : kLines)
+        for (const char* line : kKeyLines)
         {
-            MenuEntry& e = m_MenuEntries[m_MenuCount++];
-            e = MenuEntry{};
+            MenuEntry& e = newLine();
             e.label = line;
             e.item = ItemKind::Key;
             e.count = 1;
@@ -226,39 +246,35 @@ void CrawlerGame::FillMenu()
         {
             if (KnowsSpell(static_cast<Spell>(s)))
             {
-                MenuEntry& e = m_MenuEntries[m_MenuCount++];
-                e = MenuEntry{};
+                MenuEntry& e = newLine();
                 e.spell = s;
                 e.price = SpellCost(static_cast<Spell>(s));
             }
         }
     }
-    if (m_MenuCursor > m_MenuCount)
-    {
-        m_MenuCursor = m_MenuCount;
-    }
+    m_MenuCursor = std::min(m_MenuCursor, m_MenuCount);
 }
 
 bool CrawlerGame::Carry(ItemKind kind, int count, const char* from)
 {
     int& held = m_Bag[static_cast<int>(kind)];
-    char text[kMessageLength];
+    FixedString<kMessageLength> text;
     if (held + count > kMaxCarried)
     {
-        std::snprintf(text, sizeof(text), "%sNo room for another %s.", from, ItemName(kind));
-        Say(text);
+        text.Compose(from, "No room for another ", ItemName(kind), ".");
+        Say(text.CStr());
         return false;
     }
     held += count;
     m_Gained = static_cast<int>(kind);
-    std::snprintf(text, sizeof(text), "%s+1 %s.", from, ItemName(kind));
-    Say(text);
+    text.Compose(from, "+1 ", ItemName(kind), ".");
+    Say(text.CStr());
     return true;
 }
 
 int CrawlerGame::UseItem(ItemKind kind)
 {
-    char text[kMessageLength];
+    FixedString<kMessageLength> text;
     switch (kind)
     {
         case ItemKind::Potion:
@@ -269,10 +285,10 @@ int CrawlerGame::UseItem(ItemKind kind)
                 return 0;
             }
             const int heal = 10 + m_Depth;
-            m_Hp = m_Hp + heal < m_MaxHp ? m_Hp + heal : m_MaxHp;
+            m_Hp = std::min(m_Hp + heal, m_MaxHp);
             Sound(Cue::Drink);
-            std::snprintf(text, sizeof(text), "It burns going down. HP %d/%d.", m_Hp, m_MaxHp);
-            Say(text);
+            text.Compose("It burns going down. HP ", m_Hp, "/", m_MaxHp, ".");
+            Say(text.CStr());
             return 1;
         }
         case ItemKind::Elixir:
@@ -280,8 +296,8 @@ int CrawlerGame::UseItem(ItemKind kind)
             m_MaxHp += 3;
             m_Hp = m_MaxHp;
             m_Mp = m_MaxMp;
-            std::snprintf(text, sizeof(text), "Light under your skin. Full HP, max HP %d.", m_MaxHp);
-            Say(text);
+            text.Compose("Light under your skin. Full HP, max HP ", m_MaxHp, ".");
+            Say(text.CStr());
             return 1;
         }
         case ItemKind::Bomb:
@@ -300,9 +316,10 @@ int CrawlerGame::UseItem(ItemKind kind)
                     if (m_Traps[y][x] != 0)
                     {
                         m_Traps[y][x] |= kFound;
-                        m_Map.SetLook({ x, y }, (m_Traps[y][x] & ~kFound) == kTrapdoor ? FloorLook::StairsHole
-                                                : (m_Traps[y][x] & ~kFound) == kSpikes ? FloorLook::Spikes
-                                                                                       : FloorLook::Rune);
+                        const int trap = m_Traps[y][x] & ~kFound;
+                        m_Map.SetLook({ x, y }, trap == kTrapdoor ? FloorLook::StairsHole
+                                                : trap == kSpikes ? FloorLook::Spikes
+                                                                  : FloorLook::Rune);
                     }
                 }
             }
@@ -333,11 +350,11 @@ int CrawlerGame::UseItem(ItemKind kind)
                 Say("You are not thirsty.");
                 return 0;
             }
-            m_Hp = m_Hp + 12 < m_MaxHp ? m_Hp + 12 : m_MaxHp;
-            m_Mp = m_Mp + 4 < m_MaxMp ? m_Mp + 4 : m_MaxMp;
+            m_Hp = std::min(m_Hp + 12, m_MaxHp);
+            m_Mp = std::min(m_Mp + 4, m_MaxMp);
             m_Tipsy = 0;
-            std::snprintf(text, sizeof(text), "Cold all the way down. HP %d/%d, MP %d.", m_Hp, m_MaxHp, m_Mp);
-            Say(text);
+            text.Compose("Cold all the way down. HP ", m_Hp, "/", m_MaxHp, ", MP ", m_Mp, ".");
+            Say(text.CStr());
             return 1;
         }
         case ItemKind::Glowcap:
@@ -351,45 +368,45 @@ int CrawlerGame::UseItem(ItemKind kind)
             const int roll = m_Random.Range(0, 99);
             if (roll < 30)
             {
-                m_Hp = m_Hp + 15 < m_MaxHp ? m_Hp + 15 : m_MaxHp;
-                std::snprintf(text, sizeof(text), "Warm, like broth. HP %d/%d.", m_Hp, m_MaxHp);
+                m_Hp = std::min(m_Hp + 15, m_MaxHp);
+                text.Compose("Warm, like broth. HP ", m_Hp, "/", m_MaxHp, ".");
             }
             else if (roll < 50)
             {
                 m_Mp = m_MaxMp;
-                std::snprintf(text, sizeof(text), "It fizzes behind your eyes. MP full.");
+                text.Assign("It fizzes behind your eyes. MP full.");
             }
             else if (roll < 65)
             {
                 ++m_MaxHp;
                 ++m_Hp;
-                std::snprintf(text, sizeof(text), "Bitter. Then your heart beats harder. Max HP %d.", m_MaxHp);
+                text.Compose("Bitter. Then your heart beats harder. Max HP ", m_MaxHp, ".");
             }
             else if (roll < 80)
             {
                 m_Tipsy = 20;
-                std::snprintf(text, sizeof(text), "Strong drink, whatever it was. The walls lean.");
+                text.Assign("Strong drink, whatever it was. The walls lean.");
             }
             else
             {
-                m_Hp = m_Hp > 5 ? m_Hp - 5 : 1;
-                std::snprintf(text, sizeof(text), "It burns all the way down. HP %d/%d.", m_Hp, m_MaxHp);
+                m_Hp = std::max(m_Hp - 5, 1);
+                text.Compose("It burns all the way down. HP ", m_Hp, "/", m_MaxHp, ".");
             }
-            Say(text);
+            Say(text.CStr());
             return 1;
         }
         case ItemKind::Fish:
         {
-            m_Hp = m_Hp + 4 < m_MaxHp ? m_Hp + 4 : m_MaxHp;
-            std::snprintf(text, sizeof(text), "Raw, cold, and it is food. HP %d/%d.", m_Hp, m_MaxHp);
-            Say(text);
+            m_Hp = std::min(m_Hp + 4, m_MaxHp);
+            text.Compose("Raw, cold, and it is food. HP ", m_Hp, "/", m_MaxHp, ".");
+            Say(text.CStr());
             return 1;
         }
         case ItemKind::Snack:
         {
-            m_Hp = m_Hp + 6 < m_MaxHp ? m_Hp + 6 : m_MaxHp;
-            std::snprintf(text, sizeof(text), "Gone in two bites. HP %d/%d. Puddle need not know.", m_Hp, m_MaxHp);
-            Say(text);
+            m_Hp = std::min(m_Hp + 6, m_MaxHp);
+            text.Compose("Gone in two bites. HP ", m_Hp, "/", m_MaxHp, ". Puddle need not know.");
+            Say(text.CStr());
             return 1;
         }
         case ItemKind::Blade:
@@ -401,8 +418,8 @@ int CrawlerGame::UseItem(ItemKind kind)
             // The one in hand goes back into the bag.
             ++m_Bag[static_cast<int>(WeaponItem(m_Weapon))];
             m_Weapon = static_cast<Weapon>(static_cast<int>(kind) - static_cast<int>(ItemKind::Blade));
-            std::snprintf(text, sizeof(text), "You wield the %s.", ItemName(kind));
-            Say(text);
+            text.Compose("You wield the ", ItemName(kind), ".");
+            Say(text.CStr());
             return 1;
         }
         case ItemKind::Wing:
@@ -418,8 +435,8 @@ int CrawlerGame::UseItem(ItemKind kind)
                 return 0;
             }
             EnterFloor(m_Depth + 1);
-            std::snprintf(text, sizeof(text), "The wing lifts you, and lets go. B%d.", m_Depth);
-            Say(text);
+            text.Compose("The wing lifts you, and lets go. B", m_Depth, ".");
+            Say(text.CStr());
             return 2;
         }
         default: return 0;
@@ -437,24 +454,24 @@ void CrawlerGame::ChooseInMenu()
     const MenuEntry entry = m_MenuEntries[m_MenuCursor];
     if (m_Menu == Menu::Main)
     {
-        switch (entry.price)
+        switch (static_cast<MainLine>(entry.price))
         {
-            case 0: OpenMenu(Menu::Bag); break;
-            case 1: OpenMenu(Menu::Magic); break;
-            case 2:
+            case MainLine::Bag: OpenMenu(Menu::Bag); break;
+            case MainLine::Magic: OpenMenu(Menu::Magic); break;
+            case MainLine::ReturnHome:
                 if (CanReturnHome())
                 {
                     m_Menu = Menu::None;
                     ReturnHome();
                 }
                 break;
-            case 3: OpenMenu(Menu::Keys); break;
-            case 5: OpenMenu(Menu::Contracts); break;
-            case 6: OpenMenu(Menu::Notes); break;
+            case MainLine::Controls: OpenMenu(Menu::Keys); break;
+            case MainLine::Contracts: OpenMenu(Menu::Contracts); break;
+            case MainLine::Notes: OpenMenu(Menu::Notes); break;
             default:
             {
                 // How loud: a step up, and round to silence.
-                constexpr int kSteps[] = { 0, 25, 50, 75, 100 };
+                static constexpr std::array kSteps = { 0, 25, 50, 75, 100 };
                 int next = 0;
                 for (const int step : kSteps)
                 {
@@ -473,7 +490,8 @@ void CrawlerGame::ChooseInMenu()
     }
     if (m_Menu == Menu::Keys)
     {
-        return;  // the Crawler's: it knows the keys
+        // the Crawler's: it knows the keys
+        return;
     }
     if (m_Menu == Menu::Contracts)
     {
@@ -483,11 +501,11 @@ void CrawlerGame::ChooseInMenu()
         const Contracts::State state = static_cast<Contracts::State>(entry.count);
         if (state == Contracts::State::Kept)
         {
-            SpeakLines(info.back, Contracts::kBackLines, 0);
+            SpeakLines(info.back, 0);
         }
         else if (state != Contracts::State::Unasked)
         {
-            SpeakLines(info.offer, Contracts::kOfferLines, 0);
+            SpeakLines(info.offer, 0);
         }
         return;
     }
@@ -539,7 +557,8 @@ void CrawlerGame::ChooseInMenu()
     {
         if (!CastSpell(static_cast<Spell>(entry.spell)))
         {
-            return;  // not enough MP: the menu stays
+            // not enough MP: the menu stays
+            return;
         }
         m_Menu = Menu::None;
         ++m_Version;
@@ -548,7 +567,8 @@ void CrawlerGame::ChooseInMenu()
     }
     if (m_Menu == Menu::Bag && IsFood(entry.item))
     {
-        UseFood(entry.item);  // eat it, or throw it
+        // eat it, or throw it
+        UseFood(entry.item);
         return;
     }
     if (m_Menu == Menu::Bag)
@@ -563,7 +583,8 @@ void CrawlerGame::ChooseInMenu()
         --m_Bag[static_cast<int>(entry.item)];
         if (used == 2)
         {
-            return;  // a new floor: the menu is already gone
+            // a new floor: the menu is already gone
+            return;
         }
         m_Menu = Menu::None;
         ++m_Version;
@@ -599,7 +620,6 @@ void CrawlerGame::ChooseInMenu()
         return;
     }
     MenuEntry& good = m_Goods[m_MenuCursor];
-    char text[kMessageLength];
     if (good.count <= 0)
     {
         Sound(Cue::Error);
@@ -609,8 +629,9 @@ void CrawlerGame::ChooseInMenu()
     if (m_Gold < good.price)
     {
         Sound(Cue::Error);
-        std::snprintf(text, sizeof(text), "Puddle: That is %d gold. You hold %d.", good.price, m_Gold);
-        Say(text);
+        FixedString<kMessageLength> text;
+        text.Compose("Puddle: That is ", good.price, " gold. You hold ", m_Gold, ".");
+        Say(text.CStr());
         return;
     }
     if (GoesInBag(good.item))
@@ -654,31 +675,31 @@ void CrawlerGame::Pray(Feature& shrine)
         return;
     }
     shrine.used = true;
-    char text[kMessageLength];
+    FixedString<kMessageLength> text;
     const int roll = m_Random.Range(0, 99);
     if (roll < 28)
     {
         ++m_Attack;
-        std::snprintf(text, sizeof(text), "The statue smiles. Atk %d!", m_Attack);
+        text.Compose("The statue smiles. Atk ", m_Attack, "!");
     }
     else if (roll < 52)
     {
         ++m_Defense;
-        std::snprintf(text, sizeof(text), "The statue nods. Def %d!", m_Defense);
+        text.Compose("The statue nods. Def ", m_Defense, "!");
     }
     else if (roll < 78)
     {
         m_MaxHp += 2;
         m_Hp = m_MaxHp;
-        std::snprintf(text, sizeof(text), "Warm light. Full HP, max %d!", m_MaxHp);
+        text.Compose("Warm light. Full HP, max ", m_MaxHp, "!");
     }
     else
     {
         const int lost = m_Gold / 3;
         m_Gold -= lost;
-        std::snprintf(text, sizeof(text), "The statue frowns. -%d gold...", lost);
+        text.Compose("The statue frowns. -", lost, " gold...");
     }
-    Say(text);
+    Say(text.CStr());
 }
 
 void CrawlerGame::DrinkFountain(Feature& fountain)
@@ -689,7 +710,7 @@ void CrawlerGame::DrinkFountain(Feature& fountain)
         return;
     }
     fountain.used = true;
-    char text[kMessageLength];
+    FixedString<kMessageLength> text;
     const int roll = m_Random.Range(0, 99);
     if (roll < 35)
     {
@@ -701,19 +722,19 @@ void CrawlerGame::DrinkFountain(Feature& fountain)
     {
         m_MaxHp += 3;
         m_Hp += 3;
-        std::snprintf(text, sizeof(text), "You feel stronger! Max HP %d.", m_MaxHp);
-        Say(text);
+        text.Compose("You feel stronger! Max HP ", m_MaxHp, ".");
+        Say(text.CStr());
     }
     else if (roll < 70)
     {
         const int found = m_Random.Range(10, 20) * m_Depth;
         m_Gold += found;
-        std::snprintf(text, sizeof(text), "Your hand closes on coins. %d gold.", found);
-        Say(text);
+        text.Compose("Your hand closes on coins. ", found, " gold.");
+        Say(text.CStr());
     }
     else if (roll < 85)
     {
-        m_Hp = m_Hp > 3 ? m_Hp - 3 : 1;
+        m_Hp = std::max(m_Hp - 3, 1);
         Say("It tastes of pennies and rot. -3 HP.");
     }
     else
@@ -749,7 +770,7 @@ void CrawlerGame::Gain(ItemKind kind, const char* from)
         ReadNote();
         return;
     }
-    char text[kMessageLength];
+    FixedString<kMessageLength> text;
     m_Gained = static_cast<int>(kind);
     switch (kind)
     {
@@ -757,26 +778,26 @@ void CrawlerGame::Gain(ItemKind kind, const char* from)
         {
             const int found = m_Random.Range(3, 9) * m_Depth;
             m_Gold += found;
-            std::snprintf(text, sizeof(text), "%s%d gold.", from, found);
+            text.Compose(from, found, " gold.");
             break;
         }
         case ItemKind::Sword:
         {
             ++m_Attack;
-            std::snprintf(text, sizeof(text), "%sA sharper sword! Atk %d.", from, m_Attack);
+            text.Compose(from, "A sharper sword! Atk ", m_Attack, ".");
             break;
         }
         case ItemKind::Shield:
         {
             ++m_Defense;
-            std::snprintf(text, sizeof(text), "%sA sturdier shield! Def %d.", from, m_Defense);
+            text.Compose(from, "A sturdier shield! Def ", m_Defense, ".");
             break;
         }
         case ItemKind::Heart:
         {
             m_MaxHp += 5;
             m_Hp += 5;
-            std::snprintf(text, sizeof(text), "%sA heart crystal! Max HP %d.", from, m_MaxHp);
+            text.Compose(from, "A heart crystal! Max HP ", m_MaxHp, ".");
             break;
         }
         case ItemKind::Chest:
@@ -791,16 +812,16 @@ void CrawlerGame::Gain(ItemKind kind, const char* from)
         {
             const int material = static_cast<int>(kind) - static_cast<int>(ItemKind::Moss);
             ++m_Materials[material];
-            std::snprintf(text, sizeof(text), "%s+1 %s for the village (%d).", from, Village::MaterialName(material),
-                          m_Materials[material]);
+            text.Compose(from, "+1 ", Village::MaterialName(material), " for the village (", m_Materials[material],
+                         ").");
             break;
         }
         case ItemKind::Shard:
         {
             m_ShardBits = static_cast<uint8_t>(m_ShardBits | (1 << GetZone()));
             ++m_Shards;
-            std::snprintf(text, sizeof(text), "%sA heart shard! It hums a letter: %c (%d of 4)", from,
-                          Lore::ShardLetter(m_Shards - 1), m_Shards);
+            text.Compose(from, "A heart shard! It hums a letter: ", Lore::ShardLetter(m_Shards - 1), " (", m_Shards,
+                         " of 4)");
             break;
         }
         case ItemKind::Duck:
@@ -811,18 +832,17 @@ void CrawlerGame::Gain(ItemKind kind, const char* from)
             const int found = Lore::CountBits(m_Legend.ducks);
             if (found >= Lore::kDucks)
             {
-                std::snprintf(text, sizeof(text), "%sThe third duck. All three. Tell a Listener.", from);
+                text.Compose(from, "The third duck. All three. Tell a Listener.");
             }
             else
             {
-                std::snprintf(text, sizeof(text), "%sA carved duck, worn smooth by small hands. (%d of 3)", from,
-                              found);
+                text.Compose(from, "A carved duck, worn smooth by small hands. (", found, " of 3)");
             }
             break;
         }
         default: return;
     }
-    Say(text);
+    Say(text.CStr());
 }
 
 void CrawlerGame::PickUpAt(Cell at)
@@ -835,9 +855,9 @@ void CrawlerGame::PickUpAt(Cell at)
         }
         if (GoesInBag(item.kind) && m_Bag[static_cast<int>(item.kind)] >= kMaxCarried)
         {
-            char text[kMessageLength];
-            std::snprintf(text, sizeof(text), "No room for another %s.", ItemName(item.kind));
-            Say(text);
+            FixedString<kMessageLength> text;
+            text.Compose("No room for another ", ItemName(item.kind), ".");
+            Say(text.CStr());
             continue;
         }
         item.taken = true;
@@ -852,9 +872,9 @@ void CrawlerGame::PickUpAt(Cell at)
 
 void CrawlerGame::SearchProp(Prop& prop, const char* name)
 {
-    char from[32];
-    std::snprintf(from, sizeof(from), "%s: ", name);
-    char text[kMessageLength];
+    FixedString<32> from;
+    from.Compose(name, ": ");
+    FixedString<kMessageLength> text;
     const int roll = m_Random.Range(0, 99);
     if (roll < 12 && m_Depth > 1)
     {
@@ -865,32 +885,32 @@ void CrawlerGame::SearchProp(Prop& prop, const char* name)
             if (c != m_Hero && IsFree(c) && PlaceMonster(PickKind(), c))
             {
                 const Monster& m = m_Monsters[MonsterAt(c)];
-                std::snprintf(text, sizeof(text), "%sit moves. A %s crawls out!", from, StatsOf(m.kind).name);
-                Say(text);
+                text.Compose(from.View(), "it moves. A ", StatsOf(m.kind).name, " crawls out!");
+                Say(text.CStr());
                 return;
             }
         }
     }
     if (roll < 45)
     {
-        Gain(PickLoot(true), from);
+        Gain(PickLoot(true), from.CStr());
     }
     else if (roll < 56)
     {
-        Gain(ItemKind::Gold, from);
+        Gain(ItemKind::Gold, from.CStr());
     }
     else if (roll < 68)
     {
-        Gain(static_cast<ItemKind>(static_cast<int>(ItemKind::Moss) + GetZone()), from);
+        Gain(static_cast<ItemKind>(static_cast<int>(ItemKind::Moss) + GetZone()), from.CStr());
     }
     else if (roll < 80)
     {
-        Carry(ItemKind::Snack, 1, from);
+        Carry(ItemKind::Snack, 1, from.CStr());
     }
     else
     {
-        std::snprintf(text, sizeof(text), "%sdust, and old cobwebs.", from);
-        Say(text);
+        text.Compose(from.View(), "dust, and old cobwebs.");
+        Say(text.CStr());
     }
 }
 
@@ -911,8 +931,7 @@ void CrawlerGame::ReadBook()
     const bool first = (m_BooksRead & (1u << book)) == 0;
     m_BooksRead = static_cast<uint16_t>(m_BooksRead | (1u << book));
     m_Reading = &Lore::GetBook(book);
-    char text[kMessageLength];
-    const char* learned = "";
+    std::string_view learned;
     if (first)
     {
         switch (Lore::GetBookGift(book))
@@ -945,15 +964,16 @@ void CrawlerGame::ReadBook()
             case Lore::BookGift::None: break;
         }
     }
-    std::snprintf(text, sizeof(text), "You read \"%s\".%s", m_Reading->title, learned);
-    Say(text);
+    FixedString<kMessageLength> text;
+    text.Compose("You read \"", m_Reading->title, "\".", learned);
+    Say(text.CStr());
     OpenMenu(Menu::Book);
 }
 
 void CrawlerGame::ReadNote()
 {
     // What it hints at: one of this floor's secrets still waiting, if any.
-    Lore::NoteHint hints[5];
+    std::array<Lore::NoteHint, 5> hints{};
     int count = 0;
     for (int y = 0; y < kMapHeight && count == 0; ++y)
     {
@@ -1018,7 +1038,6 @@ void CrawlerGame::Sleep()
     m_Hp = m_MaxHp;
     m_Mp = m_MaxMp;
     m_Tipsy = 0;
-    char text[kMessageLength];
     if (m_Depth > 1 && m_Random.Chance(30))
     {
         // Something found you sleeping.
@@ -1028,8 +1047,9 @@ void CrawlerGame::Sleep()
             if (IsFree(c) && PlaceMonster(PickKind(), c))
             {
                 const Monster& m = m_Monsters[MonsterAt(c)];
-                std::snprintf(text, sizeof(text), "You wake to drool on your face... a %s!", StatsOf(m.kind).name);
-                Say(text);
+                FixedString<kMessageLength> text;
+                text.Compose("You wake to drool on your face... a ", StatsOf(m.kind).name, "!");
+                Say(text.CStr());
                 return;
             }
         }
@@ -1040,7 +1060,6 @@ void CrawlerGame::Sleep()
 bool CrawlerGame::PickLock()
 {
     int& picks = m_Bag[static_cast<int>(ItemKind::Lockpick)];
-    char text[kMessageLength];
     if (picks <= 0)
     {
         Say("Locked tight. You need a lockpick.");
@@ -1050,16 +1069,16 @@ bool CrawlerGame::PickLock()
     if (!m_Random.Chance(m_Weapon == Weapon::Dagger ? 85 : 60))
     {
         --picks;
-        std::snprintf(text, sizeof(text), "Snap! The lockpick breaks. (%d left)", picks);
-        Say(text);
+        FixedString<kMessageLength> text;
+        text.Compose("Snap! The lockpick breaks. (", picks, " left)");
+        Say(text.CStr());
         return false;
     }
     // Locked chests keep the good things.
-    constexpr ItemKind kRich[] = {
-        ItemKind::Elixir, ItemKind::Heart,  ItemKind::Gem, ItemKind::Goblet, ItemKind::Gem,
-        ItemKind::Wing,   ItemKind::Scroll, ItemKind::Axe, ItemKind::Spear,  ItemKind::Hammer
-    };
-    constexpr int kRichCount = static_cast<int>(sizeof(kRich) / sizeof(kRich[0]));
+    static constexpr std::array kRich = { ItemKind::Elixir, ItemKind::Heart,  ItemKind::Gem, ItemKind::Goblet,
+                                          ItemKind::Gem,    ItemKind::Wing,   ItemKind::Scroll, ItemKind::Axe,
+                                          ItemKind::Spear,  ItemKind::Hammer };
+    constexpr int kRichCount = static_cast<int>(kRich.size());
     Gain(Unlocked(kRich[m_Random.Range(0, kRichCount - 1)]), "Click! Inside: ");
     return true;
 }
@@ -1115,9 +1134,9 @@ void CrawlerGame::SellValuables()
     m_Bag[static_cast<int>(ItemKind::Gem)] = 0;
     m_Bag[static_cast<int>(ItemKind::Goblet)] = 0;
     m_Bag[static_cast<int>(ItemKind::Pearl)] = 0;
-    char text[kMessageLength];
-    std::snprintf(text, sizeof(text), "Puddle: Pretty things. %d gold for the lot.", worth);
-    Say(text);
+    FixedString<kMessageLength> text;
+    text.Compose("Puddle: Pretty things. ", worth, " gold for the lot.");
+    Say(text.CStr());
     FillMenu();
     ++m_Version;
 }
@@ -1147,8 +1166,7 @@ void CrawlerGame::GiveSnack()
     }
     --snacks;
     ++m_SnacksGiven;
-    char text[kMessageLength];
-    if (m_SnacksGiven >= 3)
+    if (m_SnacksGiven >= kSnacksForStaff)
     {
         m_HasStaff = true;
         m_Legend.staff = true;
@@ -1157,8 +1175,9 @@ void CrawlerGame::GiveSnack()
     }
     else
     {
-        std::snprintf(text, sizeof(text), "Puddle: Good. %d more, and I give what I was given.", 3 - m_SnacksGiven);
-        Say(text);
+        FixedString<kMessageLength> text;
+        text.Compose("Puddle: Good. ", kSnacksForStaff - m_SnacksGiven, " more, and I give what I was given.");
+        Say(text.CStr());
     }
     FillMenu();
     ++m_Version;
@@ -1176,4 +1195,5 @@ void CrawlerGame::ChooseEnding(int choice)
     ++m_Version;
     Say(freed ? "Halvard is free. Two hundred shades lie down." : "You put on the hat. It fits. They turn to you.");
 }
-}  // namespace Dungeon
+
+}

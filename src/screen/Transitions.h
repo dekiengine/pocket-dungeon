@@ -5,7 +5,7 @@
 // before home; on reaching a new floor, its name; and an echo stone's voices,
 // a line at a time. No engine: drawn into rows of RGB565 over the view.
 
-#include "../world/CrawlerGame.h"
+#include "game/CrawlerGame.h"
 
 #include <cstdint>
 
@@ -18,7 +18,8 @@ constexpr int kFallBlackMs = 700;
 constexpr int kFallLineMs = 550;
 constexpr int kFallReadMs = 1800;
 constexpr int kFallOutMs = 500;
-constexpr int kFallSkipMs = 900;  // keys go home from here on
+// keys go home from here on
+constexpr int kFallSkipMs = 900;
 
 /// Darkens `rowCount` rows toward black by `amount` of 255, in columns
 /// [clipLeft, clipRight) of a view `width` wide: a fade, without a call for
@@ -48,7 +49,8 @@ void DrawPlace(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLe
 // kEchoLineMs, each in its voice's colour. It stays until a key.
 constexpr int kEchoDarkMs = 400;
 constexpr int kEchoLineMs = 1100;
-constexpr int kEchoKeyMs = 500;  // keys do nothing before
+// keys do nothing before
+constexpr int kEchoKeyMs = 500;
 
 /// When all of an echo's lines are up (an ending has one more: THE END).
 int EchoShownMs(bool ending);
@@ -57,4 +59,4 @@ int EchoShownMs(bool ending);
 void DrawEcho(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int clipRight, int width, int height,
               const Lore::Echo& echo, bool ending, int ms);
 
-}  // namespace Dungeon::Transitions
+}

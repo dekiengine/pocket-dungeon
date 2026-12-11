@@ -5,7 +5,7 @@
 // and writing pictures. One preview per program: all in a nameless
 // namespace.
 
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 #include "../src/screen/ViewEffects.h"
 #include "../src/screen/MenuPanel.h"
 #include "../src/render/Raycaster.h"

@@ -18,4 +18,4 @@ namespace Dungeon::Paper
 void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int clipRight, int width, int height,
           const char* title, const char* text, const char* footer, bool hand);
 
-}  // namespace Dungeon::Paper
+}

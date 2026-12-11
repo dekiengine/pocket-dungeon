@@ -7,7 +7,9 @@
 // in a room that leads into a hall somewhere else, a hall with no other way
 // in. Plain data and logic, no engine, so it is tested on its own.
 
+#include <array>
 #include <cstdint>
+#include <span>
 
 namespace Dungeon
 {
@@ -23,19 +25,26 @@ enum class Tile : uint8_t
     Floor,
     Wall,
     Stairs,
-    SecretWall,  // a wall with cracks: a hidden room is behind it
-    Door,        // a vault's locked door
-    EchoWall,    // an echo stone: bump it to hear what it keeps
-    LooseBrick,  // looks like any wall; facing it shows a brick to pull
+    // a wall with cracks: a hidden room is behind it
+    SecretWall,
+    // a vault's locked door
+    Door,
+    // an echo stone: bump it to hear what it keeps
+    EchoWall,
+    // looks like any wall; facing it shows a brick to pull
+    LooseBrick,
 };
 
 /// How a floor tile looks, beyond plain floor.
 enum class FloorLook : uint8_t
 {
     Plain,
-    StairsHole,  // the way down: a hole with steps
-    Spikes,      // a trap the hero has found
-    Rune,        // the glowing mark under an impossible door
+    // the way down: a hole with steps
+    StairsHole,
+    // a trap the hero has found
+    Spikes,
+    // the glowing mark under an impossible door
+    Rune,
 };
 constexpr int kFloorLooks = 4;
 
@@ -86,9 +95,9 @@ struct Portal
 class Random
 {
 public:
-    explicit Random(uint32_t seed = 0x2545F491u) { Seed(seed); }
+    explicit Random(uint32_t seed = kDefaultSeed) { Seed(seed); }
 
-    void Seed(uint32_t seed) { m_State = seed != 0 ? seed : 0x2545F491u; }
+    void Seed(uint32_t seed) { m_State = seed != 0 ? seed : kDefaultSeed; }
     uint32_t Next();
     /// A whole number from `low` to `high`, both included.
     int Range(int low, int high);
@@ -97,7 +106,9 @@ public:
     uint32_t State() const { return m_State; }
 
 private:
-    uint32_t m_State = 0x2545F491u;
+    // xorshift never leaves zero, so a zero seed takes this one instead.
+    static constexpr uint32_t kDefaultSeed = 0x2545F491u;
+    uint32_t m_State = kDefaultSeed;
 };
 
 class DungeonMap
@@ -110,10 +121,10 @@ public:
     /// A floor laid out by hand instead: one open room (a plaza), walls round
     /// it, the hero's start and the stairs where given (none when off the
     /// map).
-    void BuildPlaza(const Room& plaza, Cell start, Cell stairs) { BuildPlaces(&plaza, 1, start, stairs); }
+    void BuildPlaza(const Room& plaza, Cell start, Cell stairs) { BuildPlaces(std::span(&plaza, 1), start, stairs); }
     /// The same of several open places that touch (a plaza, an alley off it,
     /// a yard at the alley's end): the first is the plaza. Up to kMaxRooms.
-    void BuildPlaces(const Room* places, int count, Cell start, Cell stairs);
+    void BuildPlaces(std::span<const Room> places, Cell start, Cell stairs);
 
     Tile At(int x, int y) const;
     Tile At(Cell c) const { return At(c.x, c.y); }
@@ -129,7 +140,7 @@ public:
     void Open(Cell c);
 
     /// How each floor tile looks, one byte per tile, row by row (FloorLook).
-    const uint8_t* GetLooks() const { return &m_Looks[0][0]; }
+    const uint8_t* GetLooks() const { return m_Looks.data(); }
     FloorLook LookAt(Cell c) const;
     void SetLook(Cell c, FloorLook look);
 
@@ -175,21 +186,27 @@ public:
     bool RandomFloor(Random& random, IsFree isFree, Cell& out) const;
 
 private:
-    Tile m_Tiles[kMapHeight][kMapWidth] = {};
-    uint8_t m_Seen[kMapHeight][kMapWidth] = {};
-    uint8_t m_Visible[kMapHeight][kMapWidth] = {};
-    uint8_t m_Looks[kMapHeight][kMapWidth] = {};
+    // A value for each tile, row by row: [y][x].
+    template <typename T>
+    using Grid = std::array<std::array<T, kMapWidth>, kMapHeight>;
+
+    Grid<Tile> m_Tiles{};
+    Grid<uint8_t> m_Seen{};
+    Grid<uint8_t> m_Visible{};
+    // In one run of rows, as GetLooks hands it out: [y * kMapWidth + x].
+    std::array<uint8_t, kMapWidth * kMapHeight> m_Looks{};
     Hideout m_Secret;
     Hideout m_Vault;
     Hideout m_Pocket;
-    Portal m_Portals[kMaxPortals];
-    uint16_t m_Distance[kMapHeight][kMapWidth] = {};
-    Cell m_Queue[kMapWidth * kMapHeight] = {};
-    Room m_Rooms[kMaxRooms] = {};
+    std::array<Portal, kMaxPortals> m_Portals;
+    Grid<uint16_t> m_Distance{};
+    std::array<Cell, kMapWidth * kMapHeight> m_Queue{};
+    std::array<Room, kMaxRooms> m_Rooms{};
     int m_RoomCount = 0;
     Cell m_Start;
     Cell m_Stairs;
 
+    void Clear();
     void Carve(const Room& room);
     void CarveCorridor(Cell a, Cell b, Random& random);
     void BuildWalls();
@@ -229,4 +246,4 @@ bool DungeonMap::RandomFloor(Random& random, IsFree isFree, Cell& out) const
     return false;
 }
 
-}  // namespace Dungeon
+}

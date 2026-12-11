@@ -1,11 +1,68 @@
-#include "SoundCues.h"
+#include "sound/SoundCues.h"
 
-#include "../world/CrawlerGameData.h"
+#include "game/GameData.h"
+
+#include <algorithm>
+#include <array>
 
 namespace Dungeon
 {
 
 using Chip::Sfx;
+
+namespace
+{
+
+// The quiet before a place's next noise: at least this long, and up to this
+// much more.
+constexpr int kAmbientMinMs = 5000;
+constexpr int kAmbientSpreadMs = 9000;
+constexpr int kHeartbeatMs = 1400;
+// Letters of speech between two blips.
+constexpr int kLettersABlip = 3;
+
+// What the game asked for by name.
+void PlayAsked(const Cue* cues, int cueCount, Chip::Player& player)
+{
+    static constexpr std::array kCueSounds = { Sfx::Drink,  Sfx::Eat,   Sfx::Chime, Sfx::Dig,     Sfx::Lock,
+                                               Sfx::Scrape, Sfx::Buy,   Sfx::Error, Sfx::Heal,    Sfx::Warp,
+                                               Sfx::Bell,   Sfx::Roar,  Sfx::Home,  Sfx::Bump,    Sfx::Trap,
+                                               Sfx::Swing,  Sfx::Clang, Sfx::Crack, Sfx::Crumble, Sfx::Stumble };
+    constexpr int kCueCount = static_cast<int>(kCueSounds.size());
+    for (int i = 0; i < cueCount; ++i)
+    {
+        const int cue = static_cast<int>(cues[i]);
+        player.Play(kCueSounds[cue < kCueCount ? cue : 0]);
+    }
+}
+
+// A fight: the loudest thing that happened.
+void PlayFight(const uint8_t* heard, Chip::Player& player)
+{
+    const auto was = [heard](EventKind kind) { return heard[static_cast<int>(kind)] != 0; };
+    if (was(EventKind::Kill))
+    {
+        player.Play(Sfx::Kill);
+    }
+    else if (was(EventKind::Critical))
+    {
+        player.Play(Sfx::Critical);
+    }
+    else if (was(EventKind::Hit))
+    {
+        player.Play(Sfx::Hit);
+    }
+    else if (was(EventKind::Miss))
+    {
+        player.Play(Sfx::Miss);
+    }
+    if (was(EventKind::Break))
+    {
+        player.Play(Sfx::Smash);
+    }
+}
+
+}
 
 int SoundCues::CarriedIn(const CrawlerGame& game)
 {
@@ -17,7 +74,7 @@ int SoundCues::CarriedIn(const CrawlerGame& game)
     return carried;
 }
 
-void SoundCues::Reset(const CrawlerGame& game)
+void SoundCues::Remember(const CrawlerGame& game)
 {
     m_Hero = game.GetHeroCell();
     m_Hp = game.GetHp();
@@ -31,6 +88,11 @@ void SoundCues::Reset(const CrawlerGame& game)
     m_Dead = game.IsDead();
     m_Menu = game.GetMenu();
     m_Cursor = game.GetMenuCursor();
+}
+
+void SoundCues::Reset(const CrawlerGame& game)
+{
+    Remember(game);
     m_Typed = 0;
     m_Result = game.GetResultCount();
     m_Revealed = true;
@@ -39,40 +101,10 @@ void SoundCues::Reset(const CrawlerGame& game)
 void SoundCues::Update(const CrawlerGame& game, const uint8_t* heard, int typed, int /*resultMs*/, int /*resultWaitMs*/,
                        const Cue* cues, int cueCount, int ms, Chip::Player& player)
 {
-    // What the game asked for by name.
-    constexpr Sfx kCueSounds[] = { Sfx::Drink, Sfx::Eat,   Sfx::Chime, Sfx::Dig,   Sfx::Lock,    Sfx::Scrape, Sfx::Buy,
-                                   Sfx::Error, Sfx::Heal,  Sfx::Warp,  Sfx::Bell,  Sfx::Roar,    Sfx::Home,   Sfx::Bump,
-                                   Sfx::Trap,  Sfx::Swing, Sfx::Clang, Sfx::Crack, Sfx::Crumble, Sfx::Stumble };
-    constexpr int kCueCount = static_cast<int>(sizeof(kCueSounds) / sizeof(kCueSounds[0]));
-    for (int i = 0; i < cueCount; ++i)
-    {
-        const int cue = static_cast<int>(cues[i]);
-        player.Play(kCueSounds[cue < kCueCount ? cue : 0]);
-    }
-
-    // A fight: the loudest thing that happened.
+    PlayAsked(cues, cueCount, player);
     if (heard)
     {
-        if (heard[static_cast<int>(EventKind::Kill)] != 0)
-        {
-            player.Play(Sfx::Kill);
-        }
-        else if (heard[static_cast<int>(EventKind::Critical)] != 0)
-        {
-            player.Play(Sfx::Critical);
-        }
-        else if (heard[static_cast<int>(EventKind::Hit)] != 0)
-        {
-            player.Play(Sfx::Hit);
-        }
-        else if (heard[static_cast<int>(EventKind::Miss)] != 0)
-        {
-            player.Play(Sfx::Miss);
-        }
-        if (heard[static_cast<int>(EventKind::Break)] != 0)
-        {
-            player.Play(Sfx::Smash);
-        }
+        PlayFight(heard, player);
     }
 
     // Somewhere else: fallen, down a floor, through a door.
@@ -90,7 +122,7 @@ void SoundCues::Update(const CrawlerGame& game, const uint8_t* heard, int typed,
         {
             player.Play(Sfx::NewFloor);
         }
-        m_AmbientMs = 5000;
+        m_AmbientMs = kAmbientMinMs;
     }
     else if (game.GetInside() != m_Inside)
     {
@@ -161,52 +193,46 @@ void SoundCues::Update(const CrawlerGame& game, const uint8_t* heard, int typed,
     }
 
     // Someone speaking: a blip every few letters.
-    if (menu == Menu::Talk && typed >= m_Typed + 3)
+    if (menu == Menu::Talk && typed >= m_Typed + kLettersABlip)
     {
         player.Play(Sfx::Talk);
         m_Typed = typed;
     }
     else if (menu != Menu::Talk || typed < m_Typed)
     {
-        m_Typed = typed < 0 ? 0 : (menu == Menu::Talk ? typed : 0);
+        m_Typed = menu == Menu::Talk ? std::max(typed, 0) : 0;
     }
 
-    // The place itself, now and then: a drip in the halls and the reach, wind
-    // through the bones, the foundry's embers, birds over the village.
     if (menu == Menu::None && !dead)
     {
-        m_AmbientMs -= ms;
-        if (m_AmbientMs <= 0)
-        {
-            constexpr Sfx kPlace[kZones] = { Sfx::Drip, Sfx::Wind, Sfx::Drip, Sfx::Crackle };
-            m_Chance = m_Chance * 1103515245u + 12345u;
-            m_AmbientMs = 5000 + static_cast<int>((m_Chance >> 16) % 9000u);
-            if (game.GetInside() < 0)
-            {
-                player.Play(game.IsInVillage() ? Sfx::Birds : kPlace[game.GetZone() % kZones]);
-            }
-        }
-        // Nearly gone: a heart, twice a breath.
-        m_HeartMs -= ms;
-        if (game.GetHp() * 4 <= game.GetMaxHp() && m_HeartMs <= 0)
-        {
-            player.Play(Sfx::Heartbeat);
-            m_HeartMs = 1400;
-        }
+        PlayPlace(game, ms, player);
     }
 
-    m_Hero = game.GetHeroCell();
-    m_Hp = game.GetHp();
-    m_Mp = game.GetMp();
-    m_Gold = game.GetGold();
-    m_Level = game.GetLevel();
-    m_Carried = CarriedIn(game);
-    m_Depth = game.GetDepth();
-    m_Inside = game.GetInside();
-    m_InVillage = game.IsInVillage();
-    m_Dead = dead;
-    m_Menu = menu;
-    m_Cursor = game.GetMenuCursor();
+    Remember(game);
 }
 
-}  // namespace Dungeon
+void SoundCues::PlayPlace(const CrawlerGame& game, int ms, Chip::Player& player)
+{
+    // The place itself, now and then: a drip in the halls and the reach, wind
+    // through the bones, the foundry's embers, birds over the village.
+    m_AmbientMs -= ms;
+    if (m_AmbientMs <= 0)
+    {
+        static constexpr std::array<Sfx, kZones> kPlace = { Sfx::Drip, Sfx::Wind, Sfx::Drip, Sfx::Crackle };
+        m_Chance = m_Chance * 1103515245u + 12345u;
+        m_AmbientMs = kAmbientMinMs + static_cast<int>((m_Chance >> 16) % static_cast<uint32_t>(kAmbientSpreadMs));
+        if (game.GetInside() < 0)
+        {
+            player.Play(game.IsInVillage() ? Sfx::Birds : kPlace[game.GetZone() % kZones]);
+        }
+    }
+    // Nearly gone: a heart, twice a breath.
+    m_HeartMs -= ms;
+    if (game.GetHp() * 4 <= game.GetMaxHp() && m_HeartMs <= 0)
+    {
+        player.Play(Sfx::Heartbeat);
+        m_HeartMs = kHeartbeatMs;
+    }
+}
+
+}

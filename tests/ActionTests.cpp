@@ -5,7 +5,7 @@
 
 #include <gtest/gtest.h>
 
-#include "../src/world/CrawlerGame.h"
+#include "../src/game/CrawlerGame.h"
 #include "../src/world/Village.h"
 #include "Walk.h"
 

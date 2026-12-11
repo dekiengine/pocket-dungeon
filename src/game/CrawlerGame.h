@@ -10,396 +10,22 @@
 // Sigrun, the rubber ducks, the ghost of the last run.
 // The Crawler component feeds it keys and time and draws what it says.
 
-#include "DungeonMap.h"
-#include "Lore.h"
-#include "../render/Raycaster.h"
+#include "common/FixedString.h"
+#include "game/CrawlerTextures.h"
+#include "game/GameObjects.h"
+#include "game/GameTypes.h"
+#include "render/Raycaster.h"
+#include "world/DungeonMap.h"
+#include "world/Lore.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <span>
+#include <string_view>
 
 namespace Dungeon
 {
-
-enum class Action : uint8_t
-{
-    None,
-    Forward,
-    Back,
-    TurnLeft,
-    TurnRight,
-    StrafeLeft,
-    StrafeRight,
-    Wait,
-    Restart,
-    OpenBag,
-    MenuUp,
-    MenuDown,
-    MenuSelect,
-    MenuClose,
-    OpenMagic,
-    Interact,  // use what is ahead: take it, open it, drink it, talk to it
-    OpenMenu,  // the menu: the bag, the magic, the way home, the keys
-};
-
-// In texture order. The cute ones live near the top, the fierce ones deep
-// down; the last three are bosses.
-enum class MonsterKind : uint8_t
-{
-    Droolblob,
-    Candleghoul,
-    Eyejar,
-    Eyebat,
-    Flamespider,
-    Bonehound,
-    Teasnail,
-    Stewpot,
-    Grimoire,
-    Ragmummy,
-    Slimewizard,
-    Rockstack,
-    Glimmerjelly,  // rare, runs away, worth a lot
-    Mimic,         // boss of floors 5, 20, 35...
-    Grubking,      // boss of floors 10, 25...
-    Hydragon,      // boss of floors 15, 30...
-    Keeper,        // the mimic in Halvard's hat, in the Seam
-    Ghost,         // what the last run left where it died
-};
-constexpr int kMonsterKinds = 18;
-
-enum class ItemKind : uint8_t
-{
-    Potion,
-    Gold,
-    Sword,
-    Shield,
-    Heart,
-    Chest,
-    Key,
-    Scroll,
-    Bomb,
-    Wing,
-    Elixir,
-    Page,  // a page of Halvard's journal: the story, one page at a time
-    // Weapons: wield one (from the bag); the one in hand goes back in it.
-    Blade,
-    Axe,
-    Spear,
-    Dagger,
-    Hammer,
-    Shard,     // a piece of Halvard's heart: four, one per zone
-    Duck,      // a rubber duck: three, kept over runs
-    Snack,     // Puddle's favourite; three earn his Pocket Staff
-    Lockpick,  // opens a locked chest, or breaks
-    Gem,       // worth a lot to Puddle
-    Goblet,    // worth something to Puddle
-    Note,      // left by someone before you: read at once
-    // Materials for the village, one per zone (Village::kMaterials).
-    Moss,
-    Bone,
-    Shell,
-    Ore,
-    Water,    // spring water from a fountain: drunk later
-    Glowcap,  // a cave mushroom: a gamble to eat, a stew when cooked
-    Fish,     // raw; better cooked, or thrown to something hungry
-    Pearl,    // out of a giant clam: worth a lot to Puddle
-    Vial,     // unmarked: drinking it does anything
-};
-constexpr int kItemKinds = 33;
-
-enum class Weapon : uint8_t
-{
-    Blade,   // balanced, more critical hits
-    Axe,     // hits hard, sometimes misses
-    Spear,   // reaches two tiles
-    Dagger,  // two quick stabs
-    Hammer,  // stuns now and then, smashes cracked walls
-};
-constexpr int kWeapons = 5;
-
-enum class Spell : uint8_t
-{
-    FireBolt,  // a fireball down the corridor at the first monster in line
-    Heal,
-    Frost,  // freezes everything near for a few turns
-    Blink,  // a jump forward of up to four tiles
-    Fold,   // the Pocket Staff's: folds the first foe ahead into the wall
-};
-constexpr int kSpells = 5;
-
-// Halvard's journal, found a page at a time across runs.
-constexpr int kLorePages = 12;
-
-// Every five floors the dungeon changes: its walls, floor and ceiling, its
-// props, and its boss on the fifth. Then round again.
-constexpr int kZones = 4;
-constexpr int kZoneFloors = 5;
-// Things standing about in each zone's rooms: a barrel, a berry bush...
-constexpr int kZoneProps = 4;
-// ...and ones found in any zone: a bookshelf, a camp, a locked chest.
-// A Prop's kind is one of its zone's below kZoneProps, a common one from it.
-constexpr int kCommonProps = 8;  // bookshelf, camp, locked chest, pot, crates, cage, old chest, mirror
-constexpr int kPropKinds = kZones * kZoneProps + kCommonProps;
-
-// Things that stand on a tile and are not monsters: walking into one uses it.
-enum class FeatureKind : uint8_t
-{
-    Fountain,
-    Merchant,
-    Shrine,      // pray once: a blessing, or not
-    PortalHome,  // opens where a boss falls: home with everything
-    Granny,      // the village's villagers: talk to them
-    Kid,
-    Keeper,  // a building's keeper, inside it (CrawlerTextures::keepers)
-    Fence,   // the man in the village's alley: sells what the dead dropped
-    Board,   // the notice board in the square: the contracts
-};
-constexpr int kFeatureKinds = 9;
-
-enum class Menu : uint8_t
-{
-    None,
-    Bag,
-    Shop,
-    Page,  // a diary page being read
-    Magic,
-    Echo,       // an echo stone (or an ending) being heard
-    Ending,     // the Keeper beaten: free Halvard, or take the staff
-    Book,       // a book or a note being read
-    Controls,   // the keys, shown once on the very first start
-    Thing,      // a thing standing about: what to do with it
-    Talk,       // someone speaking: a line, shut by a key
-    Result,     // what a deed did, shown until a key (after a wait, for what was shut)
-    Main,       // the menu: bag, magic, the way home, the keys
-    Keys,       // the keys, to change them (the Crawler's part)
-    Descend,    // standing on a way down: go, or not yet
-    Fence,      // the man in the alley: materials, for the village's gold
-    Contracts,  // what the town has asked of the hero: taken, done, paid
-    Notes,      // what was read: notes, books, the diary's pages, to read again
-};
-
-/// How what a deed did comes up (Menu::Result).
-enum class Reveal : uint8_t
-{
-    Now,     // at once
-    Opened,  // something shut was opened: a shape first, then what it is
-    Blow,    // something was struck: the blow and its pieces first, then the words
-};
-
-/// What can be done with a thing standing about: a line of its menu.
-enum class Deed : uint8_t
-{
-    None,
-    Search,  // a pack, a pile of bones
-    Drink,   // a barrel's ale
-    Smash,   // a barrel, a pot, crates
-    EatBerries,
-    PickBerries,
-    Pray,
-    TakeOfferings,
-    OpenCoffin,
-    Knock,
-    TouchCrystal,
-    BreakCrystal,
-    EatMushroom,
-    PickMushrooms,
-    ReachForPearl,
-    Sharpen,
-    MendArmour,
-    Warm,
-    Cook,
-    TakeFirst,  // a weapon rack's two weapons
-    TakeSecond,
-    Read,
-    SearchShelf,
-    Sleep,
-    SearchCamp,
-    PickLock,
-    ForceLock,
-    ReachIn,
-    PryGem,  // a statue's eye
-    Bow,
-    ReadStone,  // a gravestone
-    Dig,
-    TakeFish,  // a fish basket
-    DigBasket,
-    SearchCart,  // a mine cart
-    PushCart,
-    OpenCage,
-    FeedCage,
-    OpenChest,  // an old chest, which may not be one
-    Prod,
-    LookMirror,
-    BreakMirror,
-    Eat,       // food from the bag
-    Throw,     // to something hungry, to keep it busy
-    FillSkin,  // a fountain
-    DrinkDeep,
-    Wash,
-    PrayStone,     // a stone listener: a blessing, or not
-    GiveName,      // and a name it has not heard: it gives something back
-    SayHeartName,  // the name cut into Halvard's heart, once it is whole
-};
-constexpr int kDeeds = static_cast<int>(Deed::SayHeartName) + 1;
-// How many choices a thing offers at most (and then to leave it).
-constexpr int kThingDeeds = 3;
-
-/// Something that makes a sound and shows no other way: a drink, a lock, a
-/// bell. The game says so; whatever plays sounds takes them.
-enum class Cue : uint8_t
-{
-    Drink,
-    Eat,
-    Pray,
-    Dig,
-    Lock,
-    Sharpen,
-    Buy,
-    Error,
-    Heal,
-    Teleport,
-    Bell,
-    Roar,
-    Home,
-    Bump,
-    Spikes,
-    Swing,    // the weapon through the air
-    Clang,    // on something that does not give
-    Crack,    // on a wall that does
-    Crumble,  // and the wall coming down
-    Stumble,  // a beer's feet
-};
-
-struct Monster
-{
-    MonsterKind kind = MonsterKind::Droolblob;
-    Cell at;
-    Cell from;  // where it glides from this turn
-    int hp = 1;
-    int hurtMs = 0;   // > 0 while it shows being hit
-    int lungeMs = 0;  // > 0 while it lunges at the hero
-    int phase = 0;    // where its idle bob starts, so they do not bob together
-    int frozen = 0;   // turns it cannot act (frost, a hammer's stun)
-    int maxHp = 1;
-    bool alive = false;
-    bool named = false;  // someone a contract is about: Orm
-};
-
-struct Item
-{
-    ItemKind kind = ItemKind::Potion;
-    Cell at;
-    bool taken = true;
-};
-
-/// A torch on a wall: it stands out from the wall a little, and lights it.
-struct Torch
-{
-    Fix x = 0;  // where the flame is, tile units
-    Fix y = 0;
-    uint8_t facing = 0;  // the way it faces, out from its wall
-    bool present = false;
-};
-
-/// Something standing in a room that blocks the way: zone dressing.
-struct Prop
-{
-    Cell at;
-    uint8_t kind = 0;    // which of its zone's kZoneProps, or with `fixed` a kPropInfo index
-    bool fixed = false;  // the same prop in any zone: a building's furnishing
-    bool any = false;    // `kind` is a place in the props' table: a themed room's thing, from any zone
-    bool present = false;
-    uint8_t done = 0;    // which of its choices are used up, a bit each
-    uint8_t state = 0;   // a barrel's gulps left, who is in a coffin or a cage, a rack's two weapons
-    uint8_t facing = 1;  // the way its front faces, away from the wall behind it
-};
-
-struct Feature
-{
-    FeatureKind kind = FeatureKind::Fountain;
-    Cell at;
-    bool present = false;
-    bool used = false;  // a fountain drunk dry
-};
-
-/// Something that just happened in the world, for the screen to show: a
-/// number over a monster, sparks, a kill's splash.
-enum class EventKind : uint8_t
-{
-    Hit,
-    Critical,
-    Miss,
-    Kill,
-    Break,  // a pot or a crate smashed: its pieces fly
-    Chip,   // a blow on a wall: stone flies from the wall ahead
-};
-struct Event
-{
-    EventKind kind = EventKind::Hit;
-    int amount = 0;  // the damage, for a hit
-    Cell at;
-    MonsterKind monster = MonsterKind::Droolblob;
-    int prop = -1;  // for a Break: the prop's place in the tables (CrawlerTextures::props)
-};
-
-/// What the hero faces, for the prompt over the view: its name, what using
-/// it does (Action::Interact), a line about it, and for a monster its health.
-struct Target
-{
-    const char* name = nullptr;  // nullptr: nothing there worth a prompt
-    const char* verb = nullptr;  // nullptr: nothing to do with it (any more)
-    const char* detail = nullptr;
-    int hp = -1;  // a monster's, -1 for anything else
-    int maxHp = 0;
-    // What it costs, for a building to raise: the gold and the material
-    // (a Village material) it needs and the village has. -1: no cost.
-    int needGold = -1;
-    int haveGold = 0;
-    int material = 0;
-    int needMaterial = 0;
-    int haveMaterial = 0;
-    const char* gain = nullptr;  // what paying it gives
-};
-
-/// One line of the open menu: a thing in the bag (count) or for sale
-/// (price, stock).
-struct MenuEntry
-{
-    ItemKind item = ItemKind::Potion;
-    int count = 0;
-    int price = 0;
-    int spell = -1;               // in the Magic menu: which Spell, its MP cost in price
-    const char* label = nullptr;  // a line that is not a thing: "Feed Puddle"
-    // In a thing's menu: what the line does, which of its choices it is
-    // (price) and whether it can be done now (count).
-    Deed deed = Deed::None;
-};
-
-/// The textures CrawlerGame hands out with its billboards.
-struct CrawlerTextures
-{
-    const Texture* monsters[kMonsterKinds] = {};
-    const Texture* items[kItemKinds] = {};
-    const Texture* features[kFeatureKinds] = {};
-    const Texture* props[kPropKinds] = {};  // the zones' (zone by zone), then the common ones
-    const Texture* torch[2] = {};           // two flame frames
-    const Texture* bolt = nullptr;          // a fire bolt in flight
-    const Texture* spells[kSpells] = {};    // their icons, for the magic menu
-    // Things drawn from eight sides, in the order Raycaster::ViewIndex gives
-    // (front, front right, right, back right, back, back left, left, front
-    // left); empty for things that look the same from everywhere.
-    const Texture* propViews[kPropKinds][8] = {};
-    const Texture* torchViews[8] = {};
-    const Texture* keepers[Village::kBuildings] = {};  // inside each building, by Village::Building
-    // A clay pot's other shapes: which one stands where goes by its tile, so
-    // pots huddled together are not all alike.
-    const Texture* pots[2] = {};
-    // What a thing looks like once nothing is left to do with it (an open
-    // chest, a bush picked bare), where it has such a picture; and a
-    // fountain drunk dry.
-    const Texture* spent[kPropKinds] = {};
-    const Texture* fountainDry = nullptr;
-    // The wall of the place, for the colour of what a blow knocks off it.
-    const Texture* rubble = nullptr;
-};
 
 class CrawlerGame
 {
@@ -410,7 +36,8 @@ public:
     static constexpr int kMaxProps = 20;
     static constexpr int kMaxTorches = 8;
     static constexpr int kMaxMenu = 30;
-    static constexpr int kMaxCarried = 9;  // of each kind in the bag
+    // of each kind in the bag
+    static constexpr int kMaxCarried = 9;
     static constexpr int kMessageLength = 64;
     static constexpr int kSwingMs = 220;
 
@@ -449,19 +76,22 @@ public:
     /// holds, the materials that went home.
     struct DeathReport
     {
-        int depth = 0;  // 0: the Seam
+        // 0: the Seam
+        int depth = 0;
         int keptGold = 0;
         int echoGold = 0;
         int materials = 0;
-        bool record = false;             // deeper than ever before
-        const char* unlocked = nullptr;  // what that record opened up ("Axes ..."), or null
+        // deeper than ever before
+        bool record = false;
+        // what that record opened up ("Axes ..."), or null
+        const char* unlocked = nullptr;
         // What to work toward at home: the building nearest being built or
         // bettered, and what it still needs. Empty: nothing left to build.
         char goal[2][48] = {};
-        bool goalReady = false;  // there is enough for it already
+        // there is enough for it already
+        bool goalReady = false;
     };
     const DeathReport& GetDeathReport() const { return m_DeathReport; }
-    /// How far through the sword's swing, 0 to 1024, or -1 when not swinging.
     static constexpr int kMaxEvents = 8;
     /// Copies out what happened since the last call (up to `max`, oldest
     /// first) and forgets it.
@@ -469,6 +99,7 @@ public:
     /// What TakeEvents would hand out, left where it is.
     int GetEventCount() const { return m_EventCount; }
     const Event& GetEvent(int i) const { return m_Events[i]; }
+    /// How far through the sword's swing, 0 to 1024, or -1 when not swinging.
     int SwingProgress() const { return m_SwingMs > 0 ? 1024 - m_SwingMs * 1024 / kSwingMs : -1; }
     /// > 0 just after a bomb, for the flash.
     int BlastMs() const { return m_BlastMs; }
@@ -491,19 +122,19 @@ public:
     bool LooksSpent(const Prop& prop) const;
     /// What someone is saying (Menu::Talk), and a count that goes up with
     /// each line.
-    const char* GetSpeech() const { return m_Speech; }
+    const char* GetSpeech() const { return m_Speech.CStr(); }
     uint32_t GetSpeechCount() const { return m_SpeechCount; }
     /// What a deed just did (Menu::Result): the words, the thing it gave
     /// (an ItemKind, or -1), whether it was shut and is opened slowly, and a
     /// count that goes up with each.
-    const char* GetResultText() const { return m_ResultText; }
+    const char* GetResultText() const { return m_ResultText.CStr(); }
     int GetResultItem() const { return m_ResultItem; }
     Reveal GetReveal() const { return m_Reveal; }
     bool IsResultSlow() const { return m_Reveal == Reveal::Opened; }
     uint32_t GetResultCount() const { return m_ResultCount; }
     /// How loud the sounds are, 0 to 100: a line of the menu steps it.
     int GetSoundVolume() const { return m_SoundVolume; }
-    void SetSoundVolume(int percent) { m_SoundVolume = percent < 0 ? 0 : (percent > 100 ? 100 : percent); }
+    void SetSoundVolume(int percent) { m_SoundVolume = std::clamp(percent, 0, 100); }
     /// What just made a sound that the game's changes do not show: taken
     /// by whatever plays sounds.
     int TakeCues(Cue* out, int max);
@@ -538,7 +169,8 @@ public:
     static const char* SpellName(Spell spell);
     static const char* SpellHelp(Spell spell);
     static int SpellCost(Spell spell);
-    static int SpellLevel(Spell spell);  // the level it is learned at
+    // the level it is learned at
+    static int SpellLevel(Spell spell);
 
     /// The shadows on the floor under what stands there (monsters, mid-glide
     /// included, things lying about, props). Returns how many.
@@ -564,7 +196,8 @@ public:
 
     const DungeonMap& GetMap() const { return m_Map; }
     Cell GetHeroCell() const { return m_Hero; }
-    int GetFacing() const { return m_Facing; }  // 0 east, 1 south, 2 west, 3 north
+    // 0 east, 1 south, 2 west, 3 north
+    int GetFacing() const { return m_Facing; }
     int GetHp() const { return m_Hp; }
     int GetMaxHp() const { return m_MaxHp; }
     int GetDepth() const { return m_Depth; }
@@ -586,7 +219,7 @@ public:
     /// True once a map scroll showed this floor: the minimap shows the
     /// cracked walls and the traps.
     bool KnowsSecrets() const { return m_KnowsSecrets; }
-    const char* GetMessage() const { return m_Message; }
+    const char* GetMessage() const { return m_Message.CStr(); }
     /// Counts up every time a message is said, even the same one again.
     uint32_t GetMessageCount() const { return m_MessageCount; }
     /// Counts up every time something the HUD or a menu shows changes.
@@ -622,7 +255,7 @@ public:
     /// Diary pages read so far, over every run (the Crawler keeps it on the
     /// SD card). The next page found is the one after them.
     int GetPagesKnown() const { return m_PagesKnown; }
-    void SetPagesKnown(int pages) { m_PagesKnown = pages < kLorePages ? pages : kLorePages; }
+    void SetPagesKnown(int pages) { m_PagesKnown = std::min(pages, kLorePages); }
     /// The page open in the Page menu (1-based), and a page's text.
     int GetPageShown() const { return m_PageShown; }
     static const char* PageText(int page);
@@ -672,9 +305,10 @@ private:
     int m_Gold = 0;
     int m_ShakeMs = 0;
     int m_SwingMs = 0;
-    Event m_Events[kMaxEvents];
+    std::array<Event, kMaxEvents> m_Events;
     int m_EventCount = 0;
-    bool m_Critical = false;  // the hit being dealt is a critical
+    // the hit being dealt is a critical
+    bool m_Critical = false;
     void AddEvent(EventKind kind, int amount, const Monster& monster);
     void AddBreak(Cell at, int prop);
     void AddChip(Cell wall);
@@ -685,14 +319,14 @@ private:
     // The step being glided went through an impossible door: this one.
     bool m_Through = false;
     Portal m_ThroughPortal;
-    Monster m_Monsters[kMaxMonsters];
-    Item m_Items[kMaxItems];
-    Feature m_Features[kMaxFeatures];
-    Prop m_Props[kMaxProps];
-    Torch m_Torches[kMaxTorches];
+    std::array<Monster, kMaxMonsters> m_Monsters;
+    std::array<Item, kMaxItems> m_Items;
+    std::array<Feature, kMaxFeatures> m_Features;
+    std::array<Prop, kMaxProps> m_Props;
+    std::array<Torch, kMaxTorches> m_Torches;
     // Traps per tile: 0 none, 1 spikes, 2 trapdoor; found ones have bit 4.
-    uint8_t m_Traps[kMapHeight][kMapWidth] = {};
-    int m_Bag[kItemKinds] = {};
+    std::array<std::array<uint8_t, kMapWidth>, kMapHeight> m_Traps{};
+    std::array<int, kItemKinds> m_Bag{};
     int m_PagesKnown = 0;
     int m_PageShown = 1;
     Weapon m_Weapon = Weapon::Blade;
@@ -713,67 +347,76 @@ private:
     };
     Bolt m_Bolt;
     // Puddle's goods on this floor.
-    MenuEntry m_Goods[4];
+    std::array<MenuEntry, 4> m_Goods;
     int m_GoodsCount = 0;
     Menu m_Menu = Menu::None;
-    MenuEntry m_MenuEntries[kMaxMenu];
+    std::array<MenuEntry, kMaxMenu> m_MenuEntries;
     int m_MenuCount = 0;
     int m_MenuCursor = 0;
-    char m_Message[kMessageLength] = {};
+    FixedString<kMessageLength> m_Message;
+    FixedString<kMessageLength> m_Speech;
     uint32_t m_MessageCount = 0;
+    uint32_t m_SpeechCount = 0;
     uint32_t m_Version = 0;
     // The story: kept over runs, then this run's part.
     Legend m_Legend;
     uint32_t m_LegendVersion = 0;
     int m_Shards = 0;
-    uint8_t m_ShardBits = 0;  // which zones' shards were found this run
+    // which zones' shards were found this run
+    uint8_t m_ShardBits = 0;
     bool m_ShardHere = false;
     int m_SnacksGiven = 0;
     bool m_HasStaff = false;
-    uint16_t m_WordsUsed = 0;  // names given to a stone listener this run, a bit each
+    // names given to a stone listener this run, a bit each
+    uint16_t m_WordsUsed = 0;
     bool m_InSeam = false;
-    bool m_KeeperCalled = false;   // it called for help, once
-    bool m_EndingPending = false;  // it fell: the ending's choice comes once the turn is done
+    // it called for help, once
+    bool m_KeeperCalled = false;
+    // it fell: the ending's choice comes once the turn is done
+    bool m_EndingPending = false;
     bool m_RunWon = false;
     bool m_DeathRecorded = false;
-    int m_EchoOnFloor = -1;  // the echo this floor's stone holds
+    // the echo this floor's stone holds
+    int m_EchoOnFloor = -1;
     int m_EchoShown = 0;
     Cell m_KnockAt;
     int m_WallBlows = 0;
-    bool m_HollowSaid = false;  // the cracked wall was bumped into, and said so
+    // the cracked wall was bumped into, and said so
+    bool m_HollowSaid = false;
     int m_DescendTo = 1;
-    bool m_DescendAsked = false;  // since the hero came to stand where they are
+    // since the hero came to stand where they are
+    bool m_DescendAsked = false;
     // The thing whose choices are open: a prop, a fountain, or food out of
     // the bag (an ItemKind).
     int m_ThingProp = -1;
     int m_ThingFeature = -1;
     int m_ThingItem = -1;
-    char m_Speech[kMessageLength] = {};
-    uint32_t m_SpeechCount = 0;
-    char m_ResultText[kMessageLength] = {};
-    int m_ResultItem = -1;
+    FixedString<kMessageLength> m_ResultText;
     Reveal m_Reveal = Reveal::Now;
+    int m_ResultItem = -1;
     uint32_t m_ResultCount = 0;
-    int m_Gained = -1;  // the last thing gained, for the result to show
+    // the last thing gained, for the result to show
+    int m_Gained = -1;
     int m_SoundVolume = 50;
 
 public:
     static constexpr int kMaxCues = 6;
 
 private:
-    Cue m_Cues[kMaxCues] = {};
+    std::array<Cue, kMaxCues> m_Cues{};
     int m_CueCount = 0;
     void Sound(Cue cue);
     int m_Tipsy = 0;
     bool m_InVillage = false;
     // Someone speaking several lines: those still to come, and what follows
     // the last (0 nothing; 1 + a contract: it is taken; 101 + one: kept).
-    const char* const* m_SpeechLines = nullptr;
-    int m_SpeechLeft = 0;
+    std::span<const char* const> m_SpeechLines;
     int m_AfterSpeech = 0;
-    int m_ContractNews = -1;  // a contract just done below, still to be shown
-    uint8_t m_Gossiped = 0;   // which kept contracts the town has spoken of
-    void SpeakLines(const char* const* lines, int count, int after);
+    // a contract just done below, still to be shown
+    int m_ContractNews = -1;
+    // which kept contracts the town has spoken of
+    uint8_t m_Gossiped = 0;
+    void SpeakLines(std::span<const char* const> lines, int after);
     bool NextSpeech();
     void AfterSpeech();
     /// True when `giver` (a Contracts::Giver) has a contract to offer or to
@@ -788,24 +431,40 @@ private:
     const char* Gossip();
     void FillContractsMenu();
     void PlaceNamed();
-    int m_Talks[Village::kVillagers] = {};  // lines heard from each villager
+    // lines heard from each villager
+    std::array<int, Village::kVillagers> m_Talks{};
     int m_FenceTalks = 0;
-    int m_Inside = -1;  // the building the hero is in, or -1
+    // the building the hero is in, or -1
+    int m_Inside = -1;
     DeathReport m_DeathReport;
-    int m_RecordBefore = 0;  // the deepest floor reached before this run
-    int m_KeeperTalks[Village::kBuildings] = {};
-    int m_Materials[Village::kMaterials] = {};
+    // the deepest floor reached before this run
+    int m_RecordBefore = 0;
+    std::array<int, Village::kBuildings> m_KeeperTalks{};
+    std::array<int, Village::kMaterials> m_Materials{};
     // What GetTarget says about the village's buildings, written as it asks.
-    mutable char m_TargetName[32] = {};
-    mutable char m_TargetDetail[56] = {};
+    mutable FixedString<32> m_TargetName;
+    mutable FixedString<56> m_TargetDetail;
     const Lore::Book* m_Reading = nullptr;
-    uint16_t m_BooksRead = 0;  // this run's, a bit each: each teaches once
+    // this run's, a bit each: each teaches once
+    uint16_t m_BooksRead = 0;
     // Notes read this run, to read again from the menu.
     static constexpr int kMaxNotes = 6;
-    const Lore::Book* m_Notes[kMaxNotes] = {};
+    std::array<const Lore::Book*, kMaxNotes> m_Notes{};
     int m_NoteCount = 0;
 
     void ActOnce(Action action);
+    /// A card is open (a page, an echo, a book, the keys, someone talking,
+    /// what a deed did): the key goes to it. False when none is.
+    bool ActOnCard(Action action);
+    /// A menu is open: the key moves through it, chooses or shuts it. False
+    /// when none is.
+    bool ActInMenu(Action action);
+    /// A step the way `action` goes, or whatever stands there used or
+    /// fought. True when it took a turn.
+    bool WalkOrUse(Action action);
+    void UseFeature(int feature);
+    /// Hilde (0) or Leif (1) talks.
+    void TalkToVillager(int villager);
     void ResetRun(uint32_t seed);
     void SayRunStart();
     void EnterVillage();
@@ -828,12 +487,36 @@ private:
     void GiveSnack();
     void ChooseEnding(int choice);
     Cell FarthestFloor();
-    void Say(const char* text);
+    /// GetTarget's parts: inside a building, and out in the village (false
+    /// when nothing there is ahead), and a feature ahead.
+    bool TargetIndoors(Cell ahead, Target& t) const;
+    bool TargetInVillage(Cell ahead, Target& t) const;
+    Target FeatureTarget(const Feature& f) const;
+    /// GetBillboards' parts: a monster's billboard, `t` through the glide,
+    /// and a feature's.
+    void DressMonster(Billboard& b, const Monster& m, const CrawlerTextures& textures, int t) const;
+    void DressFeature(Billboard& b, const Feature& f, const CrawlerTextures& textures) const;
+    void Say(std::string_view text);
     void StepTo(Cell to);
     void HeroAttacks(int monster);
     void HurtMonster(int index, int damage, const char* how);
+    /// The Keeper, hurt and still standing: it taunts, and once calls for
+    /// help.
+    void KeeperHurt(Monster& keeper);
+    /// What a fallen monster leaves behind.
+    void DropLoot(const Monster& m);
     bool CastSpell(Spell spell);
+    /// Each spell, its MP already paid. False when it could not be cast.
+    bool CastFireBolt();
+    bool CastHeal();
+    bool CastFrost();
+    bool CastBlink(int cost);
+    bool CastFold();
     void MonstersAct();
+    /// A gilt wisp's turn: it slips away, or runs from the hero.
+    void RunAway(Monster& m, uint16_t distance);
+    /// `m`, next to the hero, strikes. True when the hero falls.
+    bool StrikeHero(Monster& m);
     void PickUp() { PickUpAt(m_Hero); }
     void PickUpAt(Cell at);
     void UseProp(int index);
@@ -859,7 +542,7 @@ private:
     void DoDeed(const MenuEntry& entry);
     void DoDeedNow(const MenuEntry& entry);
     /// Someone says `line`: shown until a key.
-    void Speak(const char* line);
+    void Speak(std::string_view line);
     /// Shows what was just said as what happened.
     void ShowResult(Reveal reveal);
     /// The weapon swung at whatever is ahead, or at the air: a turn.
@@ -927,4 +610,4 @@ private:
     static Cell Ahead(Cell from, int facing, int steps);
 };
 
-}  // namespace Dungeon
+}

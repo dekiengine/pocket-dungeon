@@ -1,9 +1,12 @@
-#include "Paper.h"
+#include "screen/Paper.h"
 
-#include "../Hot.h"
-#include "../render/SmoothText.h"
+#include "common/Hot.h"
+#include "render/SmoothText.h"
 
-#include <cstring>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <string_view>
 
 namespace Dungeon::Paper
 {
@@ -14,15 +17,20 @@ namespace
 using SmoothText::Rgb;
 
 // Old paper: mostly the first, flecked with the others; browner at the edges.
-constexpr uint16_t kPaper[4] = { Rgb(224, 203, 160), Rgb(224, 203, 160), Rgb(214, 191, 146), Rgb(232, 213, 172) };
+constexpr std::array<uint16_t, 4> kPaper = { Rgb(224, 203, 160), Rgb(224, 203, 160), Rgb(214, 191, 146),
+                                             Rgb(232, 213, 172) };
 constexpr uint16_t kEdge = Rgb(150, 116, 74);
 constexpr uint16_t kFold = Rgb(196, 172, 128);
 constexpr uint16_t kInk = Rgb(56, 38, 28);
 constexpr uint16_t kFaded = Rgb(142, 112, 78);
 constexpr int kMostLines = 4;
+constexpr std::size_t kLineLetters = 38;
 constexpr int kLineGap = 22;
-constexpr int kMargin = 22;  // paper round the words, left and right
-constexpr int kBurn = 9;     // how far in from an edge the paper is browner
+// paper round the words, left and right
+constexpr int kMargin = 22;
+// how far in from an edge the paper is browner
+constexpr int kBurn = 9;
+constexpr int kNarrowest = 150;
 
 // A number that looks random, the same for the same `n`.
 uint32_t Scramble(uint32_t n)
@@ -40,42 +48,39 @@ int Rag(int along, int most, uint32_t salt)
     return static_cast<int>(Scramble(static_cast<uint32_t>(along / 3) + salt) % static_cast<uint32_t>(most + 1));
 }
 
-}  // namespace
+}
 
 DUNGEON_HOT void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int clipLeft, int clipRight, int width,
                       int height, const char* title, const char* text, const char* footer, bool hand)
 {
     const auto& face = SmoothFont::kSmall;
     // The lines, and how wide the widest thing on the sheet is.
-    char lines[kMostLines][40] = {};
+    std::array<std::string_view, kMostLines> lines{};
     int count = 0;
     int widest = title ? SmoothText::Width(title, face) + 8 : 0;
-    for (const char* p = text ? text : ""; *p != 0 && count < kMostLines; ++count)
+    for (std::string_view rest = text ? text : ""; !rest.empty() && count < kMostLines; ++count)
     {
-        int n = 0;
-        while (p[n] != 0 && p[n] != '\n' && n < 38)
+        const std::size_t n = std::min({ rest.find('\n'), kLineLetters, rest.size() });
+        lines[count] = rest.substr(0, n);
+        rest.remove_prefix(n);
+        if (!rest.empty() && rest.front() == '\n')
         {
-            lines[count][n] = p[n];
-            ++n;
+            rest.remove_prefix(1);
         }
-        lines[count][n] = 0;
-        p += n;
-        p += *p == '\n' ? 1 : 0;
-        const int w = SmoothText::Width(lines[count], face);
-        widest = w > widest ? w : widest;
+        widest = std::max(widest, SmoothText::Width(lines[count], face));
     }
     // The sheet, in the middle of the view.
     const int top = title ? 44 : 22;
     const int foot = footer ? 38 : 22;
-    const int sheetWidth = widest + 2 * kMargin < 150 ? 150 : widest + 2 * kMargin;
+    const int sheetWidth = std::max(widest + 2 * kMargin, kNarrowest);
     const int sheetHeight = top + count * kLineGap + foot;
     const int x0 = (width - sheetWidth) / 2;
     const int x1 = x0 + sheetWidth;
     const int y0 = (height - sheetHeight) / 2;
     const int y1 = y0 + sheetHeight;
     const int fold = y0 + sheetHeight / 2;
-    const int from = clipLeft > 0 ? clipLeft : 0;
-    const int to = clipRight < width ? clipRight : width;
+    const int from = std::max(clipLeft, 0);
+    const int to = std::min(clipRight, width);
     for (int i = 0; i < rowCount; ++i)
     {
         const int y = firstRow + i;
@@ -92,7 +97,7 @@ DUNGEON_HOT void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int
         }
         const int left = x0 + Rag(y, 2, 11);
         const int right = x1 - Rag(y, 2, 53);
-        for (int x = left > from ? left : from; x < right && x < to; ++x)
+        for (int x = std::max(left, from); x < right && x < to; ++x)
         {
             // Torn along the top a little, along the foot more.
             if (y < y0 + Rag(x, 2, 97) || y >= y1 - Rag(x, 4, 131))
@@ -102,12 +107,11 @@ DUNGEON_HOT void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int
             uint16_t colour = kPaper[Scramble(static_cast<uint32_t>((x >> 1) * 977 + (y >> 1) * 131)) & 3];
             if (y == fold)
             {
-                colour = kFold;  // folded once, long ago
+                // folded once, long ago
+                colour = kFold;
             }
             // Browner toward the nearest edge.
-            int near = x - x0 < x1 - 1 - x ? x - x0 : x1 - 1 - x;
-            near = y - y0 < near ? y - y0 : near;
-            near = y1 - 1 - y < near ? y1 - 1 - y : near;
+            const int near = std::min({ x - x0, x1 - 1 - x, y - y0, y1 - 1 - y });
             if (near < kBurn)
             {
                 colour = SmoothText::Mix(colour, kEdge, (kBurn - near) * 150 / kBurn);
@@ -133,8 +137,7 @@ DUNGEON_HOT void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int
     int block = 0;
     for (int i = 0; i < count; ++i)
     {
-        const int w = SmoothText::Width(lines[i], face);
-        block = w > block ? w : block;
+        block = std::max(block, SmoothText::Width(lines[i], face));
     }
     for (int i = 0; i < count; ++i)
     {
@@ -148,4 +151,4 @@ DUNGEON_HOT void Draw(uint16_t* dst, int stride, int firstRow, int rowCount, int
     }
 }
 
-}  // namespace Dungeon::Paper
+}

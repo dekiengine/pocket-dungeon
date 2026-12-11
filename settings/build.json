@@ -1,0 +1,11 @@
+{
+  "features": {
+    "deki-rendering": {
+      "splash": "on"
+    }
+  },
+  "stripping": {
+    "unusedComponents": true,
+    "unusedPackages": true
+  }
+}

@@ -1,8 +1,6 @@
-#include "Lore.h"
+#include "world/Lore.h"
 
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include <string_view>
 
 namespace Dungeon::Lore
 {
@@ -10,10 +8,14 @@ namespace Dungeon::Lore
 namespace
 {
 
+// Legend::lastEnding: how the last run ended.
+constexpr uint8_t kLastFreed = 1;
+constexpr uint8_t kLastStaff = 2;
+
 // Four per zone, heard in this order: the first zone's on its floors, and so
 // on. Each is a moment the stone overheard, a voice to a line, and the story
 // turns as you go deeper.
-const Echo kEchoTable[kEchoes + 2] = {
+constexpr std::array<Echo, kEchoes + 2> kEchoTable = { {
     // The Weeping Halls: the sealing. Sten speaks in the Keeper's colour.
     { { Speaker::Keeper, Speaker::Orlo, Speaker::Keeper, Speaker::Orlo },
       "Two hundred, Halvard. Children.\n"
@@ -109,21 +111,21 @@ const Echo kEchoTable[kEchoes + 2] = {
       "Two hundred shades turn to you.\n"
       "Someone must keep them.\n"
       "Keep." },
-};
+} };
 
-const char* const kKeeperLines[] = {
+constexpr std::array kKeeperLines = {
     "Keeper: Come down. I keep a place for you.",        "Keeper: No one dies here. I swore it.",
     "Keeper: I am Halvard. See? I have the hat.",        "Keeper: Two hundred, and you. I count every night.",
     "Keeper: Fall where you like. I keep what is left.", "Keeper: I hear you through the stone. I always did.",
     "Keeper: The frogs listen. They never answer me.",   "Keeper: Who locked the door? I ask. No one says.",
 };
-const char* const kOrloLines[] = {
+constexpr std::array kOrloLines = {
     "Halvard: You again. Good. The dead need visitors.",
     "Halvard: He rests. I do not. That is fair.",
     "Halvard: Puddle asks after you. And food.",
     "Halvard: Sigrun has her hands back. She will not talk.",
 };
-const char* const kYouLines[] = {
+constexpr std::array kYouLines = {
     "Keeper (you): Come down. I kept your place.",
     "Keeper (you): Someone must keep them.",
     "Keeper (you): I hear you through the stone.",
@@ -132,7 +134,7 @@ const char* const kYouLines[] = {
 
 // Books on shelves: some teach something (kBookGifts), some point at secrets,
 // some are only silly.
-const Book kBookTable[kBooks] = {
+constexpr std::array<Book, kBooks> kBookTable = { {
     { "The Sellsword's Edge", "A dull blade is a debt.\n"
                               "Pay it each morning,\n"
                               "on a stone, before\n"
@@ -181,65 +183,66 @@ const Book kBookTable[kBooks] = {
                             "who went below. Look\n"
                             "where secrets hide.\n"
                             "Then tell a Listener." },
-};
-constexpr BookGift kBookGifts[kBooks] = {
+} };
+constexpr std::array<BookGift, kBooks> kBookGifts = {
     BookGift::Attack, BookGift::Defense, BookGift::MaxHp, BookGift::MaxMp,    BookGift::None, BookGift::None,
     BookGift::None,   BookGift::None,    BookGift::None,  BookGift::Lockpick, BookGift::None, BookGift::None,
 };
 
 // Notes left by those who came before: two for each hint.
-const Book kNoteTable[6][2] = {
-    { { "A crumpled note", "Hid my gold behind a\n"
-                           "loose brick on this floor.\n"
-                           "The wall wiggles. Don't\n"
-                           "tell Gorm. - Ivar" },
-      { "A muddy note", "Gorm here. Ivar hides\n"
-                        "things in walls. Face\n"
-                        "every wall, slowly.\n"
-                        "Something sticks out." } },
-    { { "A crumpled note", "Cold air blows out of a\n"
-                           "wall here. Five blows,\n"
-                           "Mum said. Or bomb\n"
-                           "it. - Astrid" },
-      { "A sooty note", "There's a room behind a\n"
-                        "cracked wall. I heard\n"
-                        "snoring in it. Bring a\n"
-                        "bomb. Or a hammer." } },
-    { { "A shaking note", "Something red hums on\n"
-                          "this floor. Warm, like a\n"
-                          "heartbeat. The voice\n"
-                          "told me to leave it." },
-      { "A bloody note", "The Keeper screamed at\n"
-                         "me when I got close to\n"
-                         "the red shard. So I\n"
-                         "got closer. - Ivar" } },
-    { { "A damp note", "A stone in the wall here\n"
-                       "sings. It only sings\n"
-                       "once. Listen well.\n"
-                       "- Astrid" },
-      { "A neat note", "The glowing runes speak\n"
-                       "in Halvard's voice. Or\n"
-                       "something that sounds\n"
-                       "like him." } },
-    { { "A crumpled note", "Lost the vault key again.\n"
-                           "Puddle sells spares.\n"
-                           "He charges too much.\n"
-                           "- Ivar" },
-      { "A greasy note", "Behind the locked door:\n"
-                         "two chests and a potion.\n"
-                         "I saw it through the\n"
-                         "keyhole. - Gorm" } },
-    { { "A crumpled note", "Day 9. Ate a mushroom.\n"
-                           "Saw the bones of the\n"
-                           "floor. Would eat again.\n"
-                           "- Astrid" },
-      { "A tear-stained note", "Dear Mum. Nothing dies\n"
-                               "down here. Neither do\n"
-                               "I. I am not coming\n"
-                               "home. - Gorm" } },
-};
+constexpr int kNoteHints = static_cast<int>(NoteHint::Nothing) + 1;
+constexpr std::array<std::array<Book, 2>, kNoteHints> kNoteTable = { {
+    { { { "A crumpled note", "Hid my gold behind a\n"
+                             "loose brick on this floor.\n"
+                             "The wall wiggles. Don't\n"
+                             "tell Gorm. - Ivar" },
+        { "A muddy note", "Gorm here. Ivar hides\n"
+                          "things in walls. Face\n"
+                          "every wall, slowly.\n"
+                          "Something sticks out." } } },
+    { { { "A crumpled note", "Cold air blows out of a\n"
+                             "wall here. Five blows,\n"
+                             "Mum said. Or bomb\n"
+                             "it. - Astrid" },
+        { "A sooty note", "There's a room behind a\n"
+                          "cracked wall. I heard\n"
+                          "snoring in it. Bring a\n"
+                          "bomb. Or a hammer." } } },
+    { { { "A shaking note", "Something red hums on\n"
+                            "this floor. Warm, like a\n"
+                            "heartbeat. The voice\n"
+                            "told me to leave it." },
+        { "A bloody note", "The Keeper screamed at\n"
+                           "me when I got close to\n"
+                           "the red shard. So I\n"
+                           "got closer. - Ivar" } } },
+    { { { "A damp note", "A stone in the wall here\n"
+                         "sings. It only sings\n"
+                         "once. Listen well.\n"
+                         "- Astrid" },
+        { "A neat note", "The glowing runes speak\n"
+                         "in Halvard's voice. Or\n"
+                         "something that sounds\n"
+                         "like him." } } },
+    { { { "A crumpled note", "Lost the vault key again.\n"
+                             "Puddle sells spares.\n"
+                             "He charges too much.\n"
+                             "- Ivar" },
+        { "A greasy note", "Behind the locked door:\n"
+                           "two chests and a potion.\n"
+                           "I saw it through the\n"
+                           "keyhole. - Gorm" } } },
+    { { { "A crumpled note", "Day 9. Ate a mushroom.\n"
+                             "Saw the bones of the\n"
+                             "floor. Would eat again.\n"
+                             "- Astrid" },
+        { "A tear-stained note", "Dear Mum. Nothing dies\n"
+                                 "down here. Neither do\n"
+                                 "I. I am not coming\n"
+                                 "home. - Gorm" } } },
+} };
 
-}  // namespace
+}
 
 const Book& GetBook(int index)
 {
@@ -254,7 +257,7 @@ BookGift GetBookGift(int index)
 const Book& GetNote(NoteHint hint, int roll)
 {
     const int h = static_cast<int>(hint);
-    return kNoteTable[h >= 0 && h < 6 ? h : 5][roll & 1];
+    return kNoteTable[h >= 0 && h < kNoteHints ? h : static_cast<int>(NoteHint::Nothing)][roll & 1];
 }
 
 const Echo& GetEcho(int index)
@@ -274,95 +277,37 @@ int CountBits(uint32_t bits)
 
 char ShardLetter(int shard)
 {
-    constexpr char kName[kShards + 1] = "STEN";
+    constexpr std::string_view kName = "STEN";
+    static_assert(kName.size() == kShards);
     return kName[shard >= 0 && shard < kShards ? shard : 0];
 }
 
 const char* VoiceName(const Legend& legend)
 {
-    return legend.lastEnding == 1 ? "Halvard" : legend.lastEnding == 2 ? "Keeper (you)" : "Keeper";
+    if (legend.lastEnding == kLastFreed)
+    {
+        return "Halvard";
+    }
+    if (legend.lastEnding == kLastStaff)
+    {
+        return "Keeper (you)";
+    }
+    return "Keeper";
 }
 
 const char* VoiceLine(const Legend& legend, int roll)
 {
-    if (legend.lastEnding == 1)
+    // `roll` turns unsigned against the size, as it always has: a negative
+    // one still picks a line.
+    if (legend.lastEnding == kLastFreed)
     {
-        return kOrloLines[roll % (sizeof(kOrloLines) / sizeof(kOrloLines[0]))];
+        return kOrloLines[roll % kOrloLines.size()];
     }
-    if (legend.lastEnding == 2)
+    if (legend.lastEnding == kLastStaff)
     {
-        return kYouLines[roll % (sizeof(kYouLines) / sizeof(kYouLines[0]))];
+        return kYouLines[roll % kYouLines.size()];
     }
-    return kKeeperLines[roll % (sizeof(kKeeperLines) / sizeof(kKeeperLines[0]))];
+    return kKeeperLines[roll % kKeeperLines.size()];
 }
 
-int WriteSave(char* out, int size, int deepest, int pages, const Legend& legend)
-{
-    const int length = std::snprintf(out, static_cast<size_t>(size), "%d %d %d %u %d %d %u %u %u %d %d %d", deepest,
-                                     pages, legend.deaths, static_cast<unsigned>(legend.echoes), legend.ghostDepth,
-                                     legend.ghostGold, static_cast<unsigned>(legend.ducks),
-                                     static_cast<unsigned>(legend.endings), static_cast<unsigned>(legend.lastEnding),
-                                     legend.marenSaved, legend.staff ? 1 : 0, legend.disco ? 1 : 0);
-    if (length < 0 || length >= size)
-    {
-        return length;
-    }
-    // Then the village.
-    const int more =
-        std::snprintf(out + length, static_cast<size_t>(size - length), " %d %d %d %d %d %u %u %u %u %u %u %u %d",
-                      legend.bank, legend.materials[0], legend.materials[1], legend.materials[2], legend.materials[3],
-                      static_cast<unsigned>(legend.buildings[0]), static_cast<unsigned>(legend.buildings[1]),
-                      static_cast<unsigned>(legend.buildings[2]), static_cast<unsigned>(legend.buildings[3]),
-                      static_cast<unsigned>(legend.buildings[4]), static_cast<unsigned>(legend.buildings[5]),
-                      static_cast<unsigned>(legend.bosses), legend.controlsShown ? 1 : 0);
-    return more < 0 ? length : length + more;
 }
-
-void ReadSave(const char* text, int& deepest, int& pages, Legend& legend)
-{
-    // Numbers apart by spaces; any missing ones (an older file) stay as
-    // they were.
-    constexpr int kValues = kSaveValues;
-    long values[kValues];
-    int count = 0;
-    const char* p = text;
-    while (count < kValues)
-    {
-        char* end = nullptr;
-        const long v = std::strtol(p, &end, 10);
-        if (end == p)
-        {
-            break;
-        }
-        values[count++] = v;
-        p = end;
-    }
-    const auto at = [&](int i, long fallback) { return i < count ? values[i] : fallback; };
-    deepest = static_cast<int>(at(0, deepest));
-    pages = static_cast<int>(at(1, pages));
-    legend.deaths = static_cast<int>(at(2, legend.deaths));
-    legend.echoes = static_cast<uint16_t>(at(3, legend.echoes));
-    legend.ghostDepth = static_cast<int>(at(4, legend.ghostDepth));
-    legend.ghostGold = static_cast<int>(at(5, legend.ghostGold));
-    legend.ducks = static_cast<uint8_t>(at(6, legend.ducks));
-    legend.endings = static_cast<uint8_t>(at(7, legend.endings));
-    legend.lastEnding = static_cast<uint8_t>(at(8, legend.lastEnding));
-    legend.marenSaved = static_cast<int>(at(9, legend.marenSaved));
-    legend.staff = at(10, legend.staff ? 1 : 0) != 0;
-    legend.disco = at(11, legend.disco ? 1 : 0) != 0;
-    legend.bank = static_cast<int>(at(12, legend.bank));
-    for (int m = 0; m < Village::kMaterials; ++m)
-    {
-        legend.materials[m] = static_cast<int>(at(13 + m, legend.materials[m]));
-    }
-    for (int b = 0; b < Village::kBuildings; ++b)
-    {
-        const long level = at(17 + b, legend.buildings[b]);
-        legend.buildings[b] =
-            static_cast<uint8_t>(level < 0 ? 0 : (level > Village::kMaxLevel ? Village::kMaxLevel : level));
-    }
-    legend.bosses = static_cast<uint8_t>(at(23, legend.bosses));
-    legend.controlsShown = at(24, legend.controlsShown ? 1 : 0) != 0;
-}
-
-}  // namespace Dungeon::Lore

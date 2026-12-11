@@ -1,6 +1,6 @@
-#include "Contracts.h"
+#include "world/Contracts.h"
 
-#include "CrawlerGame.h"
+#include "game/CrawlerGame.h"
 
 namespace Dungeon::Contracts
 {
@@ -8,7 +8,7 @@ namespace Dungeon::Contracts
 namespace
 {
 
-constexpr Info kInfo[kContracts] = {
+constexpr std::array<Info, kContracts> kInfo = { {
     { "Twelve Meals",
       Giver::Gunnar,
       "Gunnar wants a word",
@@ -114,20 +114,24 @@ constexpr Info kInfo[kContracts] = {
       { "Use an anvil in the Cinder Foundry.", "Bring the hammer to Torvald.", "The hammer hangs over the forge." },
       "Atk +1, every run.",
       "Leif: Torvald hung an old hammer over the forge. He bowed." },
-};
+} };
 
-}  // namespace
+// Each contract's state: two bits of Legend::contracts.
+constexpr int kStateBits = 2;
+constexpr unsigned kStateMask = 3u;
+
+}
 
 State GetState(const Legend& legend, Id id)
 {
-    return static_cast<State>((legend.contracts >> (2 * static_cast<int>(id))) & 3);
+    return static_cast<State>((legend.contracts >> (kStateBits * static_cast<int>(id))) & kStateMask);
 }
 
 void SetState(Legend& legend, Id id, State state)
 {
-    const int shift = 2 * static_cast<int>(id);
+    const int shift = kStateBits * static_cast<int>(id);
     legend.contracts =
-        static_cast<uint16_t>((legend.contracts & ~(3u << shift)) | (static_cast<unsigned>(state) << shift));
+        static_cast<uint16_t>((legend.contracts & ~(kStateMask << shift)) | (static_cast<unsigned>(state) << shift));
 }
 
 bool IsKept(const Legend& legend, Id id)
@@ -152,4 +156,4 @@ int Of(Giver giver)
     return -1;
 }
 
-}  // namespace Dungeon::Contracts
+}

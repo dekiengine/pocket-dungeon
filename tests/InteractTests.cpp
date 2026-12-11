@@ -4,8 +4,8 @@
 
 #include <gtest/gtest.h>
 
-#include "../src/world/CrawlerGame.h"
-#include "../src/world/CrawlerGameData.h"
+#include "../src/game/CrawlerGame.h"
+#include "../src/game/GameData.h"
 #include "Walk.h"
 
 #include <cstdlib>

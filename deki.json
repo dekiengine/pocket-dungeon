@@ -4,7 +4,10 @@
   "engineVersion": "0.40.1",
   "forceIncludeGuids": [],
   "lastSavedBy": "0.40.1",
-  "name": "pocket-dungeon",
+  "name": "Pocket Dungeon",
+  "projectChecks": {
+    "deprecated-packages-0-50": true
+  },
   "renderPipelineGuid": "48053c89-7a0f-4004-af8d-c7ad72c85b41",
   "startupScene": "scenes/main.scene",
   "structure": "v5",

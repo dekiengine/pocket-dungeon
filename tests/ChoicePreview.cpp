@@ -6,7 +6,7 @@
 
 #include "../src/screen/MessageCard.h"
 #include "../src/screen/Paper.h"
-#include "../src/world/CrawlerGameData.h"
+#include "../src/game/GameData.h"
 #include "Preview.h"
 #include "Walk.h"
 
